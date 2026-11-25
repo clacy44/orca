@@ -269,6 +269,7 @@ describe('LocalPtyProvider', () => {
       expect(second).toEqual({
         id: 'serve-session-1',
         pid: 12345,
+        incarnationId: first.incarnationId,
         isReattach: true
       })
       expect(mockProc.resize).toHaveBeenCalledWith(120, 40)
@@ -288,6 +289,22 @@ describe('LocalPtyProvider', () => {
 
       expect(result).toMatchObject({ id: 'stable-pane-session', isReattach: true })
       expect(spawnMock).not.toHaveBeenCalled()
+    })
+
+    it('returns the tracked incarnation when attaching only to an existing session', async () => {
+      const first = await provider.spawn({ cols: 80, rows: 24, sessionId: 'incarnation-session' })
+      expect(first.incarnationId).toBeTruthy()
+      spawnMock.mockClear()
+
+      const second = await provider.spawn({
+        cols: 120,
+        rows: 40,
+        sessionId: 'incarnation-session',
+        attachOnly: true
+      })
+
+      expect(second.isReattach).toBe(true)
+      expect(second.incarnationId).toBe(first.incarnationId)
     })
 
     it('does not create when an attach-only stable session is absent', async () => {

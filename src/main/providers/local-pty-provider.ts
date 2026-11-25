@@ -399,6 +399,7 @@ function reattachLocalPty(id: string, cols: number, rows: number): PtySpawnResul
   return {
     id,
     pid: existing.pid,
+    ...(ptyIncarnations.has(id) ? { incarnationId: ptyIncarnations.get(id) } : {}),
     ...(ptyWslDistroById.has(id) ? { wslDistro: ptyWslDistroById.get(id) ?? null } : {}),
     isReattach: true
   }

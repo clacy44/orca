@@ -10554,6 +10554,107 @@ describe('registerPtyHandlers', () => {
     clearProviderPtyState('pty-persisted-owner')
   })
 
+  describe('stable pane re-attach on the local provider', () => {
+    const tabId = 'tab-local-provider-owner'
+    const leafId = '99999999-9999-4999-8999-999999999999'
+    const paneKey = makePaneKey(tabId, leafId)
+    const worktreeId = 'repo-1::/tmp/local-provider-owner'
+
+    function registerLocalPaneHarness(): { published: { ptyId: string | null } } {
+      const published: { ptyId: string | null } = { ptyId: null }
+      const runtime = {
+        setPtyController: vi.fn(),
+        resolveTerminalPane: vi.fn(() => {
+          if (!published.ptyId) {
+            throw new Error('terminal_not_found')
+          }
+          return {
+            handle: 'term-local-owner',
+            ptyId: published.ptyId,
+            tabId,
+            leafId,
+            connected: true
+          }
+        }),
+        createPreAllocatedTerminalHandle: vi.fn(() => 'term-local-owner'),
+        preAllocateHandleForPty: vi.fn(() => 'term-local-owner'),
+        onPtySpawned: vi.fn(),
+        onPtyData: vi.fn(),
+        registerPreAllocatedHandleForPty: vi.fn(),
+        beginPtyRegistration: vi.fn(),
+        cancelPendingPtyRegistration: vi.fn(),
+        assertPtyRegistrationAllowed: vi.fn(),
+        registerPty: vi.fn(),
+        noteTerminalSpawnCommand: vi.fn(),
+        seedHeadlessTerminal: vi.fn(),
+        onPtyExit: vi.fn()
+      }
+      const store = {
+        getWorkspaceSession: vi.fn(() => ({
+          tabsByWorktree: {},
+          terminalLayoutsByTabId: {}
+        })),
+        persistPtyBinding: vi.fn(() => true)
+      }
+      registerPtyHandlers(
+        mainWindow as never,
+        runtime as never,
+        undefined,
+        undefined,
+        undefined,
+        store as never
+      )
+      return { published }
+    }
+
+    type SpawnedPane = { id: string; incarnationId?: string }
+
+    const spawnArgs = {
+      cols: 80,
+      rows: 24,
+      cwd: '/tmp/local-provider-owner',
+      worktreeId,
+      tabId,
+      leafId,
+      env: { ORCA_PANE_KEY: paneKey, ORCA_TAB_ID: tabId, ORCA_WORKTREE_ID: worktreeId }
+    }
+
+    it('re-attaches a live local pty with the incarnation recorded at spawn', async () => {
+      const { published } = registerLocalPaneHarness()
+      const first = (await handlers.get('pty:spawn')!(null, spawnArgs)) as SpawnedPane
+      expect(first.incarnationId).toBeTruthy()
+      published.ptyId = first.id
+
+      const second = await handlers.get('pty:spawn')!(null, { ...spawnArgs, sessionId: first.id })
+
+      expect(second).toMatchObject({
+        id: first.id,
+        incarnationId: first.incarnationId,
+        isReattach: true
+      })
+      clearProviderPtyState(first.id)
+    })
+
+    it('still fails closed when the local pty was replaced under the same id', async () => {
+      const { published } = registerLocalPaneHarness()
+      const first = (await handlers.get('pty:spawn')!(null, spawnArgs)) as SpawnedPane
+      published.ptyId = first.id
+      // Why: drop provider state without telling the IPC layer, then recreate the id with a new incarnation.
+      _resetLocalPtyProviderStateForTest()
+      const replaced = await getLocalPtyProvider().spawn({
+        cols: 80,
+        rows: 24,
+        sessionId: first.id
+      })
+      expect(replaced.incarnationId).not.toBe(first.incarnationId)
+
+      await expect(
+        handlers.get('pty:spawn')!(null, { ...spawnArgs, sessionId: first.id })
+      ).rejects.toThrow('terminal_pane_owner_changed')
+      clearProviderPtyState(first.id)
+    })
+  })
+
   it.each([
     {
       label: 'git worktree',
