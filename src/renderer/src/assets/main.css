@@ -100,6 +100,7 @@
   --color-terminal-pane-title-on-light-input-bg: var(--terminal-pane-title-on-light-input-bg);
   --color-terminal-pane-title-on-light-separator: var(--terminal-pane-title-on-light-separator);
   --color-ai-action-accent: var(--ai-action-accent);
+  --color-workflow-accent: var(--workflow-accent);
   --color-status-success: var(--status-success);
   --color-status-success-background: var(--status-success-background);
   --color-status-success-border: var(--status-success-border);
@@ -171,6 +172,8 @@
   --ring: #a1a1a1;
   --terminal-pane-locate: var(--color-blue-600);
   --ai-action-accent: var(--color-violet-500);
+  /* Workflow marks in the sidebar agent tree. Violet, distinct from the status hues; 5.3:1 on the light sidebar, 4.8:1 on its hover fill. */
+  --workflow-accent: #6552cc;
   /* "An agent is asking you something" — one hue for every surface that shows
      it (sidebar, tabs, dashboard, agent map). Orange, not amber: on the map it
      has to stay separable from working-yellow at a glance. */
@@ -280,6 +283,7 @@
   --ring: #737373;
   --terminal-pane-locate: var(--color-blue-400);
   --ai-action-accent: var(--color-violet-400);
+  --workflow-accent: #a594ff;
   --agent-question: var(--color-orange-500);
   --agent-question-text: var(--color-orange-300);
   --status-success: #86efac;

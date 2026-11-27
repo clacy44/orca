@@ -218,7 +218,7 @@ describe('WorktreeCardAgents', () => {
 
     expect(markup).toContain('role="group"')
     expect(markup).toContain('Run tests')
-    expect(markup).toContain('title="Codex"')
+    expect(markup).toContain('data-chair-block="tab-1:1"')
     expect(markup).not.toContain('data-testid="agent-row"')
   })
 
@@ -236,10 +236,11 @@ describe('WorktreeCardAgents', () => {
 
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
-    expect(markup).toContain('<span class="text-muted-foreground/90">Run tests</span>')
-    expect(markup).toContain('<span class="text-muted-foreground/65"> - Inspecting changes</span>')
+    expect(markup).toContain('data-chair-now="muted"')
+    expect(markup).toContain('>Inspecting changes</div>')
+    expect(markup).toContain('>Run tests</button>')
     expect(markup).not.toContain('data-focused-agent-pane="true"')
-    expect(markup).not.toContain('<span class="text-foreground">Run tests</span>')
+    expect(markup).not.toContain('bg-worktree-sidebar-accent ')
   })
 
   it('keeps focused compact agent row text legible', async () => {
@@ -258,9 +259,9 @@ describe('WorktreeCardAgents', () => {
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
     expect(markup).toContain('data-focused-agent-pane="true"')
-    expect(markup).toContain('<span class="text-foreground">Focused prompt</span>')
-    expect(markup).toContain('<span class="text-foreground/70"> - Reading output</span>')
-    expect(markup).not.toContain('<span class="text-muted-foreground/90">Focused prompt</span>')
+    expect(markup).toContain('>Focused prompt</button>')
+    expect(markup).toContain('>Reading output</div>')
+    expect(markup).toContain('bg-worktree-sidebar-accent')
   })
 
   it('shows a matching pane prompt-cache timer before the compact row age', async () => {
@@ -554,17 +555,15 @@ describe('WorktreeCardAgents', () => {
 
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
-    expect(markup).toContain('All 2 agents done')
-    expect(markup).toContain('Expand All 2 agents done')
-    expect(markup).not.toContain('title="Codex done"')
-    expect(markup).not.toContain('title="Claude done"')
-    expect(markup).not.toContain('>2 done<')
-    expect(markup).not.toContain('First agent')
-    expect(markup).not.toContain('Second agent')
+    expect(markup.match(/data-chair-block=/g)).toHaveLength(2)
+    expect(markup).toContain('First agent')
+    expect(markup).toContain('Second agent')
+    expect(markup).not.toContain('All 2 agents done')
+    expect(markup).not.toContain('compact-agent-summary-button')
     expect(markup).not.toContain('data-testid="agent-row"')
   })
 
-  it('does not show a prompt-cache timer on a collapsed compact summary row', async () => {
+  it('shows the prompt-cache timer only on the matching chair', async () => {
     mockAgentActivityDisplayMode = 'compact'
     const paneKey = makePaneKey('tab-1', LEAF_A)
     mockAgents = [
@@ -590,8 +589,8 @@ describe('WorktreeCardAgents', () => {
 
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
-    expect(markup).toContain('All 2 agents done')
-    expect(markup).not.toContain('Prompt cache expires')
+    expect(markup.match(/Prompt cache expires/g)).toHaveLength(1)
+    expect(markup).not.toContain('All 2 agents done')
     expect(markup).not.toContain('compact-agent-row')
   })
 
@@ -610,9 +609,9 @@ describe('WorktreeCardAgents', () => {
 
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
-    expect(markup).toContain('compact-agent-row')
-    expect(markup).toContain('group/compact-agent-row')
-    expect(markup).toContain('flex h-6 items-center gap-1')
+    expect(markup).toContain('data-chair-block=')
+    expect(markup).toContain('group/chair-header')
+    expect(markup).toContain('data-chair-now="muted"')
     expect(markup).not.toContain('<img')
     expect(markup).not.toContain('max-h-36')
     expect(markup).not.toContain('data-testid="agent-row"')
@@ -633,7 +632,7 @@ describe('WorktreeCardAgents', () => {
 
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
-    expect(markup).toContain('flex h-6 items-center gap-1')
+    expect(markup).toContain('data-chair-now="muted"')
     expect(markup).not.toContain('<img')
     expect(markup).not.toContain('max-h-36')
   })
@@ -659,7 +658,7 @@ describe('WorktreeCardAgents', () => {
 
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
-    expect(markup).toContain('flex h-6 items-center gap-1')
+    expect(markup).toContain('data-chair-now="muted"')
     expect(markup).not.toContain('<img')
     expect(markup).not.toContain('max-h-36')
   })
@@ -679,7 +678,7 @@ describe('WorktreeCardAgents', () => {
 
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
-    expect(markup).toContain('flex h-6 items-center gap-1')
+    expect(markup).toContain('data-chair-now="muted"')
     expect(markup).not.toContain('<img')
     expect(markup).not.toContain('max-h-36')
     expect(markup).not.toContain('href="https://example.com/screenshot.png"')
@@ -714,19 +713,14 @@ describe('WorktreeCardAgents', () => {
 
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
-    expect(markup).toContain('aria-expanded="false"')
-    expect(markup).toContain('-space-x-0.5')
-    expect(markup).toContain('inline-flex size-4 items-center justify-center')
-    expect(markup).toContain('width="13"')
-    expect(markup).toContain('3 agents: 1 waiting, 1 working, 1 done')
-    expect(markup).toContain('Expand 3 agents: 1 waiting, 1 working, 1 done')
-    expect(markup).not.toContain('title="Codex waiting"')
-    expect(markup).not.toContain('title="Claude working"')
-    expect(markup).not.toContain('title="Gemini done"')
+    expect(markup.match(/data-chair-block=/g)).toHaveLength(3)
+    expect(markup).toContain('data-chair-now="attention"')
+    expect(markup).toContain('Needs you: a reply')
+    expect(markup).not.toContain('3 agents: 1 waiting, 1 working, 1 done')
     expect(markup).not.toContain('data-testid="agent-row"')
   })
 
-  it('avoids repeating the total when every compact summary agent has the same state', async () => {
+  it('renders one chair block per agent when every agent has the same state', async () => {
     mockAgentActivityDisplayMode = 'compact'
     mockAgents = [
       mockAgent({ agentType: 'codex', state: 'done', startedAt: 1000, prompt: 'One' }),
@@ -749,13 +743,12 @@ describe('WorktreeCardAgents', () => {
 
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
-    expect(markup).toContain('All 3 agents done')
-    expect(markup).toContain('Expand All 3 agents done')
-    expect(markup).not.toContain('3 agents: 3 done')
-    expect(markup).not.toContain('>+3<')
+    expect(markup.match(/data-chair-block=/g)).toHaveLength(3)
+    expect(markup).not.toContain('All 3 agents done')
+    expect(markup).not.toContain('compact-agent-summary-button')
   })
 
-  it('prioritizes agent varieties in compact summary icons', async () => {
+  it('renders one chair block per agent regardless of agent variety', async () => {
     mockAgentActivityDisplayMode = 'compact'
     mockAgents = [
       ['tab-1:1', 'codex', 'One'],
@@ -769,11 +762,10 @@ describe('WorktreeCardAgents', () => {
     const { default: WorktreeCardAgents } = await import('./WorktreeCardAgents')
 
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
-    const iconTitles = [...markup.matchAll(/title="([^"]+)"/g)].map((match) => match[1])
 
-    expect(iconTitles).toEqual([])
-    expect(markup).not.toContain('>5 working<')
-    expect(markup).toContain('>+2<')
+    expect(markup.match(/data-chair-block=/g)).toHaveLength(5)
+    expect(markup).not.toContain('>+2<')
+    expect(markup).not.toContain('compact-agent-summary-button')
   })
 
   it('rotates the compact summary chevron when collapsed', async () => {
@@ -886,13 +878,13 @@ describe('WorktreeCardAgents', () => {
     const markup = renderToStaticMarkup(<WorktreeCardAgents worktreeId="wt-1" />)
 
     expect(markup).toContain('data-compact-agent-list="true"')
-    expect(markup).toContain('role="tree"')
-    expect(markup).toContain('3 agents: 1 waiting, 1 working, 1 done')
-    expect(markup).not.toContain('title="Gemini waiting"')
-    expect(markup).not.toContain('title="Codex working"')
-    expect(markup).not.toContain('title="Codex done"')
-    expect(markup).not.toContain('Parent A')
+    expect(markup).toContain('role="group"')
+    expect(markup.match(/data-chair-block=/g)).toHaveLength(3)
+    expect(markup).toContain('Parent A')
+    expect(markup).toContain('Parent B')
+    expect(markup).toContain('Parent C')
     expect(markup).not.toContain('Child A')
+    expect(markup).not.toContain('Child B')
     expect(markup).not.toContain('compact-agent-row')
   })
 })

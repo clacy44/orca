@@ -4,17 +4,23 @@ import { useCallback, useState } from 'react'
  * Expand/collapse state for a WorktreeCard's inline agent list:
  *  - `collapsedLineageParents`: agent-lineage parent paneKeys the user folded.
  *  - `compactRootListExpanded`: whether the "N agents" compact summary is open.
+ *  - `openKeys`: disclosures the user opened in the compact chair blocks
+ *    (`chair:<paneKey>`, `finished:<paneKey>`, `bg:<paneKey>`,
+ *    `wf:<paneKey>:<workflowId>`). Everything defaults closed.
  */
 export type WorktreeAgentExpansionState = {
   collapsedLineageParents: ReadonlySet<string>
   compactRootListExpanded: boolean
+  openKeys: ReadonlySet<string>
 }
 
 const EMPTY_COLLAPSED_PARENTS: ReadonlySet<string> = new Set()
+const EMPTY_OPEN_KEYS: ReadonlySet<string> = new Set()
 
 const DEFAULT_EXPANSION_STATE: WorktreeAgentExpansionState = {
   collapsedLineageParents: EMPTY_COLLAPSED_PARENTS,
-  compactRootListExpanded: false
+  compactRootListExpanded: false,
+  openKeys: EMPTY_OPEN_KEYS
 }
 
 // Why: the inline agent list's expand/collapse must outlive the WorktreeCard
@@ -47,7 +53,11 @@ function persistExpansionState(worktreeId: string, state: WorktreeAgentExpansion
   // Re-insert to refresh LRU order; drop entries that carry no non-default
   // state so idle worktrees never occupy a slot.
   expansionByWorktreeId.delete(worktreeId)
-  if (state.compactRootListExpanded || state.collapsedLineageParents.size > 0) {
+  if (
+    state.compactRootListExpanded ||
+    state.collapsedLineageParents.size > 0 ||
+    state.openKeys.size > 0
+  ) {
     expansionByWorktreeId.set(worktreeId, state)
     trimPersistedExpansions()
   }
@@ -56,10 +66,13 @@ function persistExpansionState(worktreeId: string, state: WorktreeAgentExpansion
 export type WorktreeAgentExpansionControls = {
   collapsedLineageParents: ReadonlySet<string>
   compactRootListExpanded: boolean
+  openKeys: ReadonlySet<string>
   /** Fold/unfold a single agent-lineage parent by its paneKey. */
   toggleLineageParent: (paneKey: string) => void
   /** Open/close the compact multi-agent summary panel. */
   toggleCompactRootList: () => void
+  /** Open/close one compact chair-block disclosure by its key. */
+  toggleOpenKey: (key: string) => void
 }
 
 /**
@@ -106,11 +119,27 @@ export function useWorktreeAgentExpansionState(worktreeId: string): WorktreeAgen
     commit({ ...base, compactRootListExpanded: !base.compactRootListExpanded })
   }, [commit, worktreeId])
 
+  const toggleOpenKey = useCallback(
+    (key: string) => {
+      const base = readExpansionState(worktreeId)
+      const nextKeys = new Set(base.openKeys)
+      if (nextKeys.has(key)) {
+        nextKeys.delete(key)
+      } else {
+        nextKeys.add(key)
+      }
+      commit({ ...base, openKeys: nextKeys })
+    },
+    [commit, worktreeId]
+  )
+
   return {
     collapsedLineageParents: current.collapsedLineageParents,
     compactRootListExpanded: current.compactRootListExpanded,
+    openKeys: current.openKeys,
     toggleLineageParent,
-    toggleCompactRootList
+    toggleCompactRootList,
+    toggleOpenKey
   }
 }
 
@@ -124,7 +153,7 @@ export function getWorktreeAgentExpansionCountForTests(): number {
 
 export function seedWorktreeAgentExpansionStateForTests(
   worktreeId: string,
-  state: WorktreeAgentExpansionState
+  state: Omit<WorktreeAgentExpansionState, 'openKeys'> & { openKeys?: ReadonlySet<string> }
 ): void {
-  persistExpansionState(worktreeId, state)
+  persistExpansionState(worktreeId, { ...state, openKeys: state.openKeys ?? EMPTY_OPEN_KEYS })
 }

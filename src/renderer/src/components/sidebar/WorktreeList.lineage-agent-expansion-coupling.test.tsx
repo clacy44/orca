@@ -417,10 +417,7 @@ function agentChildDisclosure(container: HTMLElement): HTMLButtonElement | null 
 }
 
 function compactAgentSummary(container: HTMLElement): HTMLButtonElement | null {
-  return (
-    [...container.querySelectorAll<HTMLButtonElement>('button.compact-agent-summary-button')][0] ??
-    null
-  )
+  return findButtonByAriaLabel(container, /^(Expand|Collapse) Parent Terminal$/)
 }
 
 function childWorktreeCardPresent(container: HTMLElement): boolean {

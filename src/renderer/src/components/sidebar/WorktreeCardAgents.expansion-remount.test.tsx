@@ -95,8 +95,7 @@ async function mountAgents(worktreeId: string): Promise<HTMLElement> {
 }
 
 function summaryButton(host: HTMLElement): HTMLButtonElement {
-  // The compact multi-agent summary is the only control carrying aria-expanded
-  // when the agents are flat (no per-agent child disclosure).
+  // The first chair's disclosure chevron is the first control carrying aria-expanded.
   const button = host.querySelector<HTMLButtonElement>('button[aria-expanded]')
   if (!button) {
     throw new Error('compact agent summary button not found')
@@ -107,7 +106,10 @@ function summaryButton(host: HTMLElement): HTMLButtonElement {
 describe('WorktreeCardAgents inline-list expansion durability', () => {
   beforeEach(() => {
     clearWorktreeAgentExpansionStateForTests()
-    mockAgents = [mockAgent('tab-1:1', 'One'), mockAgent('tab-2:2', 'Two')]
+    // One chair with a spawned child, so it carries a disclosure to toggle.
+    const child = mockAgent('tab-2:2', 'Two') as { entry: Record<string, unknown> }
+    child.entry.orchestration = { parentPaneKey: 'tab-1:1' }
+    mockAgents = [mockAgent('tab-1:1', 'One'), child]
   })
 
   afterEach(async () => {
@@ -121,7 +123,7 @@ describe('WorktreeCardAgents inline-list expansion durability', () => {
     clearWorktreeAgentExpansionStateForTests()
   })
 
-  it('keeps the compact agent summary expanded across a card remount', async () => {
+  it('keeps the compact chair block expanded across a card remount', async () => {
     const host = await mountAgents('wt-remount')
     expect(summaryButton(host).getAttribute('aria-expanded')).toBe('false')
 

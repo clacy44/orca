@@ -16,11 +16,8 @@ import type { DashboardAgentRow as DashboardAgentRowData } from '@/components/da
 import { parsePaneKey } from '../../../../shared/stable-pane-id'
 import { dismissStaleAgentRowByKey } from '../terminal-pane/stale-agent-row'
 import { useFocusedAgentPaneKey } from './focused-agent-row-highlight'
-import {
-  CompactAgentExpansion,
-  CompactAgentRow,
-  CompactAgentSummaryButton
-} from './worktree-card-compact-agents'
+import { CompactAgentExpansion, CompactAgentRow } from './worktree-card-compact-agents'
+import { ChairBlock } from './worktree-card-chair-block'
 import { buildAgentRowLineageTree } from '@/components/dashboard/agent-row-lineage-model'
 import { DEFAULT_AGENT_ACTIVITY_DISPLAY_MODE } from '../../../../shared/constants'
 import { revealElementInScrollContainer } from './worktree-sidebar-reveal'
@@ -199,8 +196,9 @@ const WorktreeCardAgentsBody = React.memo(function WorktreeCardAgentsBody({
   const {
     collapsedLineageParents,
     compactRootListExpanded,
+    openKeys,
     toggleLineageParent: toggleLineageParentState,
-    toggleCompactRootList
+    toggleOpenKey
   } = useWorktreeAgentExpansionState(worktreeId)
 
   // Why: reveal only on a genuine user collapse→expand; seeding an already-expanded panel from cache on remount must not re-trigger the reveal scroll.
@@ -224,6 +222,26 @@ const WorktreeCardAgentsBody = React.memo(function WorktreeCardAgentsBody({
       toggleLineageParentState(paneKey)
     },
     [toggleLineageParentState]
+  )
+
+  const activateChairRow = useCallback(
+    (agent: DashboardAgentRowData) => {
+      const target = agent.activationPaneKey ?? agent.paneKey
+      if (agent.rowSource === 'retained') {
+        handleActivateRetainedAgent()
+        return
+      }
+      handleActivateAgentTab(agent.tab.id, target)
+    },
+    [handleActivateAgentTab, handleActivateRetainedAgent]
+  )
+
+  const toggleChairOpenKey = useCallback(
+    (key: string) => {
+      dispatchSuppressScrollAdjustment()
+      toggleOpenKey(key)
+    },
+    [toggleOpenKey]
   )
 
   const stopBubble = useCallback((e: React.MouseEvent) => {
@@ -356,12 +374,6 @@ const WorktreeCardAgentsBody = React.memo(function WorktreeCardAgentsBody({
   }
 
   if (agentActivityDisplayMode === 'compact') {
-    const summaryAgents = hasLineage ? rootAgents : agents
-    // Why: compact cards collapse multiple agents to one status line, except in send-target mode where rows are the picker surface.
-    const shouldUseSummaryRow = summaryAgents.length > 1 && !isAgentSendTargetModeActive
-    const subjectCount = hasLineage ? rootAgents.length : agents.length
-    const subjectLabel = subjectCount === 1 ? '1 agent' : `${subjectCount} agents`
-
     return (
       <div
         ref={compactAgentListRootRef}
@@ -370,36 +382,26 @@ const WorktreeCardAgentsBody = React.memo(function WorktreeCardAgentsBody({
         onDoubleClick={stopBubble}
         onMouseDown={stopBubble}
         onPointerDown={stopBubble}
-        role={hasLineage ? 'tree' : 'group'}
+        // Why: chair blocks are not treeitems; only the send-target picker keeps the lineage tree.
+        role={hasLineage && isAgentSendTargetModeActive ? 'tree' : 'group'}
         aria-label={translate('auto.components.sidebar.WorktreeCardAgents.1b0a156717', 'Agents')}
         data-compact-agent-list="true"
       >
-        {agents.length === 0 ? null : shouldUseSummaryRow ? (
-          // Why: expanded compact agents stay a quiet tree; only the collapsed summary reads as a pill.
-          <div
-            className={cn(
-              'compact-agent-summary-panel',
-              compactRootListExpanded && 'compact-agent-summary-panel-expanded'
-            )}
-          >
-            <CompactAgentSummaryButton
-              agents={summaryAgents}
-              subjectLabel={subjectLabel}
-              expanded={compactRootListExpanded}
-              onToggle={() => {
-                dispatchSuppressScrollAdjustment()
-                toggleCompactRootList()
-              }}
-            />
-            <CompactAgentExpansion expanded={compactRootListExpanded}>
-              {rootAgents.map((rootAgent) =>
-                renderCompactAgentBranch(rootAgent, new Set(), compactRootListExpanded)
-              )}
-            </CompactAgentExpansion>
-          </div>
-        ) : (
-          rootAgents.map((rootAgent) => renderCompactAgentBranch(rootAgent))
-        )}
+        {isAgentSendTargetModeActive
+          ? rootAgents.map((rootAgent) => renderCompactAgentBranch(rootAgent))
+          : rootAgents.map((rootAgent) => (
+              <ChairBlock
+                key={rootAgent.paneKey}
+                chair={rootAgent}
+                childrenByParentPaneKey={childrenByParentPaneKey}
+                now={now}
+                openKeys={openKeys}
+                onToggleOpenKey={toggleChairOpenKey}
+                onActivateAgent={activateChairRow}
+                onDismiss={handleDismissAgent}
+                focusedAgentPaneKey={focusedAgentPaneKey}
+              />
+            ))}
       </div>
     )
   }

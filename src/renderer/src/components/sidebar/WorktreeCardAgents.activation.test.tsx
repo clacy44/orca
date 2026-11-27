@@ -397,7 +397,7 @@ describe('WorktreeCardAgents activation', () => {
     await act(async () => {
       root.render(<WorktreeCardAgents worktreeId="wt-1" />)
     })
-    const row = host.querySelector('.compact-agent-row')
+    const row = host.querySelector('[data-chair-block] button[title="Compact worker"]')
     expect(row).toBeInstanceOf(HTMLElement)
 
     await act(async () => {
