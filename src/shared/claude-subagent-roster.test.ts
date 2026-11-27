@@ -573,6 +573,37 @@ describe('spawn detail fields', () => {
     expect(roster.get('a1')).toMatchObject({ model: 'opus', workflowId: 'w1', phaseIndex: 1 })
   })
 
+  it('lets a meta-sourced description replace every spawn-derived field', () => {
+    const roster: ClaudeSubagentRoster = new Map()
+    upsertWorkingClaudeSubagent(
+      roster,
+      'a1',
+      { description: 'Lead spawn', model: 'opus', descriptionSource: 'spawn' },
+      100
+    )
+    upsertWorkingClaudeSubagent(
+      roster,
+      'a1',
+      { description: 'design-a', workflowId: 'w1', phaseIndex: 1, descriptionSource: 'meta' },
+      200
+    )
+    const row = roster.get('a1')
+    expect(row).toMatchObject({
+      description: 'design-a',
+      workflowId: 'w1',
+      phaseIndex: 1,
+      descriptionSource: 'meta'
+    })
+    expect(row?.model).toBeUndefined()
+    upsertWorkingClaudeSubagent(
+      roster,
+      'a1',
+      { description: 'late spawn', descriptionSource: 'spawn' },
+      300
+    )
+    expect(roster.get('a1')?.description).toBe('design-a')
+  })
+
   it('does not set metaProbes on upsert (the listener owns that counter)', () => {
     const roster: ClaudeSubagentRoster = new Map()
     upsertWorkingClaudeSubagent(roster, 'a1', {}, 100)

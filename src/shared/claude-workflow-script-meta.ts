@@ -164,7 +164,7 @@ class MetaParser {
         this.pos += 1
         return out
       }
-      if (ch === '`' || (quote !== '`' && (ch === '\n' || ch === '\r'))) {
+      if (quote !== '`' && (ch === '\n' || ch === '\r')) {
         fail()
       }
       if (quote === '`' && ch === '$' && this.src[this.pos + 1] === '{') {

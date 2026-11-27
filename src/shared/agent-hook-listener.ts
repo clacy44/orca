@@ -2924,7 +2924,10 @@ function upsertClaudeChildFromToolEvent(
 ): void {
   const roster = getOrCreateClaudeSubagentRoster(state, paneKey)
   const tracked = roster.get(agentId)
-  const shouldProbe = !tracked?.description && (tracked?.metaProbes ?? 0) < CLAUDE_META_PROBE_LIMIT
+  // Why: a spawn-derived label is a guess; keep probing until meta.json confirms or replaces it.
+  const shouldProbe =
+    (!tracked?.description || tracked.descriptionSource === 'spawn') &&
+    (tracked?.metaProbes ?? 0) < CLAUDE_META_PROBE_LIMIT
   const pendingSpawns = state.claudePendingSpawnsByPaneKey.get(paneKey) ?? new Map()
   const details = shouldProbe
     ? resolveClaudeSubagentMetaDetails(

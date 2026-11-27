@@ -42,6 +42,8 @@ export type ClaudeSubagentSpawnDetails = {
   model?: string
   workflowId?: string
   phaseIndex?: number
+  /** Which route produced the description: meta.json is authoritative, a lead spawn is a guess. */
+  descriptionSource?: 'meta' | 'spawn'
 }
 
 function readStringField(record: Record<string, unknown>, key: string): string | undefined {
@@ -204,7 +206,8 @@ export function resolveClaudeSubagentMetaDetails(
 ): ClaudeSubagentSpawnDetails | null {
   const meta = readClaudeSubagentMeta(hookPayload, agentId)
   if (meta.description === undefined) {
-    return readWorkflowAgentDetails(hookPayload, agentId, workflows)
+    const fromWorkflow = readWorkflowAgentDetails(hookPayload, agentId, workflows)
+    return fromWorkflow && { ...fromWorkflow, descriptionSource: 'meta' }
   }
   const spawn = meta.toolUseId !== undefined ? pending.get(meta.toolUseId) : undefined
   if (meta.toolUseId !== undefined) {
@@ -212,6 +215,7 @@ export function resolveClaudeSubagentMetaDetails(
   }
   return {
     description: meta.description,
+    descriptionSource: 'meta',
     ...(spawn?.model !== undefined
       ? { model: spawn.model }
       : meta.model !== undefined
@@ -244,6 +248,7 @@ export function resolveClaudeSubagentSpawnDetails(
   pending.delete(toolUseId)
   return {
     ...(spawn.description !== undefined ? { description: spawn.description } : {}),
-    ...(spawn.model !== undefined ? { model: spawn.model } : {})
+    ...(spawn.model !== undefined ? { model: spawn.model } : {}),
+    descriptionSource: 'spawn'
   }
 }

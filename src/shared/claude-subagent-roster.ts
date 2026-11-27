@@ -26,6 +26,8 @@ export type TrackedClaudeSubagent = {
   /** Workflow (tool_use_id) + phase this child is linked to, when known. */
   workflowId?: string
   phaseIndex?: number
+  /** Where `description` came from: the child's own meta.json outranks a guessed lead spawn. */
+  descriptionSource?: 'meta' | 'spawn'
   /** Times the listener re-read the child's meta.json hoping for a description. */
   metaProbes?: number
   startedAt: number
@@ -76,6 +78,7 @@ export function upsertWorkingClaudeSubagent(
     model?: string
     workflowId?: string
     phaseIndex?: number
+    descriptionSource?: 'meta' | 'spawn'
   },
   now: number
 ): void {
@@ -86,10 +89,20 @@ export function upsertWorkingClaudeSubagent(
   if (existing) {
     existing.state = 'working'
     existing.agentType = fields.agentType ?? existing.agentType
-    existing.description = fields.description ?? existing.description
-    existing.model = fields.model ?? existing.model
-    existing.workflowId = fields.workflowId ?? existing.workflowId
-    existing.phaseIndex = fields.phaseIndex ?? existing.phaseIndex
+    if (fields.descriptionSource === 'meta' && existing.descriptionSource === 'spawn') {
+      // Why: a spawn-derived label can belong to a different child; meta.json replaces it wholesale.
+      existing.description = fields.description
+      existing.model = fields.model
+      existing.workflowId = fields.workflowId
+      existing.phaseIndex = fields.phaseIndex
+      existing.descriptionSource = 'meta'
+    } else if (!(fields.descriptionSource === 'spawn' && existing.descriptionSource === 'meta')) {
+      existing.description = fields.description ?? existing.description
+      existing.model = fields.model ?? existing.model
+      existing.workflowId = fields.workflowId ?? existing.workflowId
+      existing.phaseIndex = fields.phaseIndex ?? existing.phaseIndex
+      existing.descriptionSource = fields.descriptionSource ?? existing.descriptionSource
+    }
     // Why: live activity proves the lifecycle stream owns this id again;
     // background_tasks omission must stop reaping it (teammate-shaped ids
     // never appear there). The fold re-tags its own recreations after this.
@@ -111,7 +124,8 @@ export function upsertWorkingClaudeSubagent(
     description: fields.description,
     model: fields.model,
     workflowId: fields.workflowId,
-    phaseIndex: fields.phaseIndex
+    phaseIndex: fields.phaseIndex,
+    descriptionSource: fields.descriptionSource
   })
 }
 

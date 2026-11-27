@@ -29,6 +29,19 @@ describe('parseWorkflowScriptMeta', () => {
     })
   })
 
+  it('accepts backticks inside quoted strings but still rejects ${ in backtick strings', () => {
+    expect(
+      parseWorkflowScriptMeta(
+        'export const meta = { description: \'run `npm test` first\', name: "a`b" }'
+      )
+    ).toEqual({ description: 'run `npm test` first', name: 'a`b', phases: [] })
+    expect(parseWorkflowScriptMeta('export const meta = { name: `a ${x} b` }')).toBeNull()
+    expect(parseWorkflowScriptMeta('export const meta = { name: `multi\nline` }')).toEqual({
+      name: 'multi\nline',
+      phases: []
+    })
+  })
+
   it('handles escapes and a partial meta', () => {
     expect(parseWorkflowScriptMeta("export const meta = { name: 'a\\'b\\n\\u0041' }")).toEqual({
       name: "a'b\nA",
@@ -269,6 +282,8 @@ describe('foldClaudeBackgroundTasksIntoWorkflows', () => {
     const workflows: TrackedClaudeWorkflow[] = []
     record(workflows, event('PreToolUse', 'w1', { name: 'ship' }), 1)
     record(workflows, event('PreToolUse', 'w2', { name: 'ship' }), 2)
+    record(workflows, event('PostToolUse', 'w1'), 3)
+    record(workflows, event('PostToolUse', 'w2'), 4)
     fold(workflows, [entry({ id: 'e1' })])
     fold(workflows, [entry({ id: 'e1' }), entry({ id: 'e2' })])
     expect(workflows.map((w) => [w.id, w.entryId])).toEqual([
@@ -311,6 +326,26 @@ describe('foldClaudeBackgroundTasksIntoWorkflows', () => {
     fold(workflows, [null])
     expect(workflows[0].state).toBe('running')
     fold(workflows, [], 60, false)
+    expect(workflows[0].state).toBe('running')
+  })
+
+  it('fails a ghost workflow that never launched when a complete lead inventory omits it', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'ghost' }), 1)
+    fold(workflows, [], 40, false)
+    expect(workflows[0].state).toBe('running')
+    fold(workflows, [null], 40)
+    expect(workflows[0].state).toBe('running')
+    fold(workflows, [], 40)
+    expect(workflows[0]).toMatchObject({ state: 'failed', endedAt: 40 })
+  })
+
+  it('keeps a launched but unmatched workflow running when the inventory omits it', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'ship' }), 1)
+    record(workflows, event('PostToolUse', 'w1'), 2)
+    expect(workflows[0].launched).toBe(true)
+    fold(workflows, [])
     expect(workflows[0].state).toBe('running')
   })
 

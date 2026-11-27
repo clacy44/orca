@@ -147,7 +147,7 @@ describe('resolveClaudeSubagentSpawnDetails', () => {
         'a1',
         'fast-worker'
       )
-    ).toEqual({ description: 'From meta', model: 'opus' })
+    ).toEqual({ description: 'From meta', model: 'opus', descriptionSource: 'meta' })
     expect(pending.size).toBe(0)
   })
 
@@ -166,7 +166,7 @@ describe('resolveClaudeSubagentSpawnDetails', () => {
         'a1',
         'fast-worker'
       )
-    ).toEqual({ description: 'Only one', model: 'haiku' })
+    ).toEqual({ description: 'Only one', model: 'haiku', descriptionSource: 'spawn' })
     expect([...pending.keys()]).toEqual(['t2'])
   })
 
@@ -232,6 +232,7 @@ describe('workflow agent sidecars', () => {
   it('links a workflow agent to its workflow, label, model, and phase', () => {
     writeWorkflowMeta('wf_abc123', 'a1b2', sidecar)
     expect(resolve([workflow()])).toEqual({
+      descriptionSource: 'meta',
       description: 'design-int64-a',
       model: 'sonnet',
       workflowId: 'toolu_w1',
@@ -256,7 +257,10 @@ describe('workflow agent sidecars', () => {
   it('prefers the default sidecar when it names the agent', () => {
     writeMeta('a1b2', { description: 'Default label' })
     writeWorkflowMeta('wf_abc123', 'a1b2', sidecar)
-    expect(resolve([workflow()])).toEqual({ description: 'Default label' })
+    expect(resolve([workflow()])).toEqual({
+      description: 'Default label',
+      descriptionSource: 'meta'
+    })
   })
 
   it('rejects bad run ids, traversal ids, oversized and malformed sidecars', () => {

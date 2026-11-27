@@ -17,6 +17,8 @@ export type TrackedClaudeWorkflow = AgentWorkflowSnapshot & {
   taskId?: string
   /** `background_tasks` entry id this workflow was matched to. */
   entryId?: string
+  /** The Workflow tool call returned (PostToolUse); distinguishes a real launch from a ghost. */
+  launched?: true
 }
 
 const RESPONSE_SCAN_LIMIT = 8 * 1024
@@ -132,6 +134,7 @@ export function recordClaudeWorkflowToolEvent(
   } else if (existing?.state === 'running') {
     if (eventName === 'PostToolUse') {
       // Why: the tool returns at launch while the run continues; only the inventory can finish it.
+      existing.launched = true
       Object.assign(existing, readLaunchIds(hookPayload['tool_response']))
     } else if (eventName === 'PostToolUseFailure') {
       existing.state = 'failed'
@@ -224,6 +227,9 @@ export function foldClaudeBackgroundTasksIntoWorkflows(
     for (const workflow of workflows) {
       if (workflow.entryId !== undefined && !listedIds.has(workflow.entryId)) {
         finishWorkflow(workflow, 'done', now)
+      } else if (workflow.entryId === undefined && workflow.launched !== true) {
+        // Why: a Workflow call that never returned and is in no complete inventory failed to start.
+        finishWorkflow(workflow, 'failed', now)
       }
     }
   }

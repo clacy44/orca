@@ -402,6 +402,46 @@ describe('Claude workflow agents', () => {
     })
   })
 
+  it('replaces a spawn-derived label once the run id and sidecar are known', () => {
+    const state = createHookListenerState()
+    claudeEvent(state, PANE, { hook_event_name: 'UserPromptSubmit', prompt: 'go' })
+    claudeEvent(state, PANE, {
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Workflow',
+      tool_use_id: 'toolu_w1',
+      tool_input: { script: SCRIPT }
+    })
+    spawnAgent(state, 'toolu_lead', {
+      description: 'Lead spawn',
+      subagent_type: 'general-purpose',
+      model: 'opus'
+    })
+    const early = startChild(state, 'a1b2', 'general-purpose')
+    expect(early?.subagents?.[0]).toMatchObject({ description: 'Lead spawn', model: 'opus' })
+    expect(early?.subagents?.[0].workflowId).toBeUndefined()
+
+    claudeEvent(state, PANE, {
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Workflow',
+      tool_use_id: 'toolu_w1',
+      tool_response: { runId: RUN_ID }
+    })
+    writeSidecar('a1b2')
+    const probed = claudeEvent(state, PANE, {
+      hook_event_name: 'PreToolUse',
+      agent_id: 'a1b2',
+      agent_type: 'general-purpose',
+      tool_name: 'Read',
+      transcript_path: transcriptPath
+    })
+    expect(probed?.subagents?.[0]).toMatchObject({
+      description: 'design-int64-a',
+      model: 'sonnet',
+      workflowId: 'toolu_w1',
+      phaseIndex: 1
+    })
+  })
+
   it('does not link without a recorded run id', () => {
     const state = createHookListenerState()
     claudeEvent(state, PANE, { hook_event_name: 'UserPromptSubmit', prompt: 'go' })
