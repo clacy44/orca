@@ -405,6 +405,53 @@ describe('ChairBlock', () => {
     expect(screen.getAllByText('chair-b')).toHaveLength(1)
   })
 
+  it('summarizes a collapsed chair whose only child is a waiting spawned pane', () => {
+    const bare = { subagents: [], workflows: [], backgroundCommands: [] }
+    const chair = makeChair(bare)
+    const waiting = makeChair(
+      { ...bare, state: 'waiting', prompt: 'worker-pane' },
+      { paneKey: 'tab-2:leaf-2' }
+    )
+    render(<Harness chair={chair} extraChildren={[waiting]} />)
+
+    expect(screen.getByRole('button', { name: '1 needs you, 1 agent' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
+    expect(screen.queryByText('worker-pane')).not.toBeInTheDocument()
+  })
+
+  it('draws a blocked helper and a waiting workflow agent with their own dots, not the working one', async () => {
+    const user = userEvent.setup()
+    const chair = makeChair({
+      subagents: [
+        { id: 'b1', state: 'blocked', startedAt: NOW - MIN, description: 'Needs a decision' },
+        { id: 'w1', state: 'waiting', startedAt: NOW - MIN, description: 'Asks a question' },
+        {
+          id: 'wf-a',
+          state: 'waiting',
+          startedAt: NOW - MIN,
+          description: 'wf-agent',
+          workflowId: 'wf-1',
+          phaseIndex: 0
+        }
+      ],
+      backgroundCommands: []
+    })
+    render(<Harness chair={chair} initialOpen={[`chair:${CHAIR_KEY}`]} />)
+
+    const blocked = screen.getByText('Needs a decision').closest('[data-chair-helper]')
+    expect(within(blocked as HTMLElement).getByLabelText('Blocked')).toBeInTheDocument()
+    expect(within(blocked as HTMLElement).queryByLabelText('Working')).not.toBeInTheDocument()
+    const waiting = screen.getByText('Asks a question').closest('[data-chair-helper]')
+    expect(within(waiting as HTMLElement).getByLabelText('Waiting for input')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /engine-owner-lines-designs/ }))
+    const agent = screen.getByText('wf-agent').closest('[data-workflow-agent]')
+    expect(within(agent as HTMLElement).getByLabelText('Waiting for input')).toBeInTheDocument()
+    expect(within(agent as HTMLElement).queryByLabelText('Working')).not.toBeInTheDocument()
+  })
+
   it('shows an attention now line for a chair waiting on the user', () => {
     render(
       <Harness

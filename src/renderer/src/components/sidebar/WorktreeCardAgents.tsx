@@ -201,12 +201,15 @@ const WorktreeCardAgentsBody = React.memo(function WorktreeCardAgentsBody({
     toggleOpenKey
   } = useWorktreeAgentExpansionState(worktreeId)
 
-  // Why: reveal only on a genuine user collapse→expand; seeding an already-expanded panel from cache on remount must not re-trigger the reveal scroll.
-  const previousCompactExpandedRef = useRef(compactRootListExpanded)
+  // Why: reveal only when the user opens something; seeding already-open state from cache on remount must not re-trigger the reveal scroll.
+  const previousOpenRef = useRef({ compactRootListExpanded, openKeys })
   useLayoutEffect(() => {
-    const wasExpanded = previousCompactExpandedRef.current
-    previousCompactExpandedRef.current = compactRootListExpanded
-    if (!wasExpanded && compactRootListExpanded && agentActivityDisplayMode === 'compact') {
+    const previous = previousOpenRef.current
+    previousOpenRef.current = { compactRootListExpanded, openKeys }
+    const opened =
+      (!previous.compactRootListExpanded && compactRootListExpanded) ||
+      [...openKeys].some((key) => !previous.openKeys.has(key))
+    if (opened && agentActivityDisplayMode === 'compact') {
       dispatchSuppressScrollAdjustment()
       // Why: defer the reveal scroll to next frame; running it inline forces a sync sidebar layout that janks the opening animation.
       const handle = requestAnimationFrame(() => {
@@ -215,7 +218,7 @@ const WorktreeCardAgentsBody = React.memo(function WorktreeCardAgentsBody({
       return () => cancelAnimationFrame(handle)
     }
     return undefined
-  }, [agentActivityDisplayMode, compactRootListExpanded])
+  }, [agentActivityDisplayMode, compactRootListExpanded, openKeys])
   const toggleLineageParent = useCallback(
     (paneKey: string) => {
       dispatchSuppressScrollAdjustment()

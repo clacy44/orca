@@ -108,8 +108,22 @@ describe('buildWorkflowRail', () => {
     expect(rail.ticks).toEqual([])
   })
 
-  it('falls back to a numbered phase title when the index is past the declared phases', () => {
+  it('puts an agent whose phase index is past the declared phases in the trailing group', () => {
+    const rail = buildWorkflowRail(workflow({ phases: [{ title: 'Plan' }, { title: 'Build' }] }), [
+      { state: 'idle', phaseIndex: 0 },
+      { state: 'working', phaseIndex: 5 },
+      { state: 'working' }
+    ])
+    expect(rail.ticks).toEqual([
+      { state: 'done', gapBefore: false },
+      { state: 'running', gapBefore: true },
+      { state: 'running', gapBefore: false }
+    ])
+    expect(rail.phaseText).toBe('Agents 0/2')
+  })
+
+  it('names no phase when every linked agent is past the declared phases', () => {
     const rail = buildWorkflowRail(workflow(), agents(1, 'working', 3))
-    expect(rail.phaseText).toBe('Phase 4 0/1')
+    expect(rail.phaseText).toBe('Agents 0/1')
   })
 })

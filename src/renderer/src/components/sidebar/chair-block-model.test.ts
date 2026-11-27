@@ -190,6 +190,7 @@ describe('buildChairBlockModel children', () => {
     ])
     expect(model.running.map((h) => h.task)).toEqual(['Early', 'Blocked', 'Late'])
     expect(model.running.map((h) => h.age)).toEqual(['9m', '4m', '1m'])
+    expect(model.running.map((h) => h.dot)).toEqual(['working', 'blocked', 'working'])
     expect(model.finished.map((h) => h.task)).toEqual(['Done'])
     expect(model.finished[0].agentType).toBe('reasoner')
   })
@@ -220,7 +221,66 @@ describe('buildChairBlockModel children', () => {
     const nested = makeChair({ paneKey: 'tab-2:leaf-2' }, { paneKey: 'tab-2:leaf-2' })
     const model = build({}, [snapshot('r1')], [nested])
     expect(model.nested).toEqual([nested])
-    expect(model.summary).toBe('1 helper running')
+    expect(model.summary).toBe('1 helper running, 1 agent')
+  })
+
+  it('counts spawned agent panes in the summary, between helpers and finished', () => {
+    const nested = makeChair({ paneKey: 'tab-2:leaf-2' }, { paneKey: 'tab-2:leaf-2' })
+    expect(build({}, [], [nested]).summary).toBe('1 agent')
+    const two = [nested, makeChair({ paneKey: 'tab-3:leaf-3' }, { paneKey: 'tab-3:leaf-3' })]
+    expect(build({}, [snapshot('r1'), snapshot('f1', { state: 'idle' })], two).summary).toBe(
+      '1 helper running, 2 agents, 1 finished'
+    )
+  })
+
+  it('leads the summary with the rows that need the user', () => {
+    const waiting = makeChair(
+      { state: 'waiting', paneKey: 'tab-2:leaf-2' },
+      { paneKey: 'tab-2:leaf-2' }
+    )
+    expect(build({}, [], [waiting]).summary).toBe('1 needs you, 1 agent')
+    const blockedHelper = snapshot('b1', { state: 'blocked' })
+    const waitingHelper = snapshot('w1', { state: 'waiting' })
+    expect(build({}, [blockedHelper, waitingHelper, snapshot('ok')]).summary).toBe(
+      '2 need you, 3 helpers running'
+    )
+  })
+
+  it('counts a waiting agent inside a workflow and one below a nested pane', () => {
+    const grandchild = makeChair(
+      { state: 'blocked', paneKey: 'tab-3:leaf-3' },
+      { paneKey: 'tab-3:leaf-3' }
+    )
+    const nested = makeChair({ paneKey: 'tab-2:leaf-2' }, { paneKey: 'tab-2:leaf-2' })
+    const chair = makeChair({
+      workflows: [workflow('wf-1')],
+      subagents: [snapshot('a1', { state: 'waiting', workflowId: 'wf-1', phaseIndex: 0 })]
+    })
+    const model = buildChairBlockModel({
+      chair,
+      children: [
+        ...[snapshot('a1', { state: 'waiting', workflowId: 'wf-1' })].map(subagentRow),
+        nested
+      ],
+      conversationName: null,
+      now: NOW,
+      childrenByParentPaneKey: new Map([[nested.paneKey, [grandchild]]])
+    })
+    expect(model.summary).toBe('2 need you, 1 workflow, 1 agent')
+    expect(model.workflows[0].agents[0].dot).toBe('waiting')
+    expect(model.workflows[0].rail.ticks.map((t) => t.state)).toEqual(['running'])
+  })
+
+  it('stops counting attention at a cycle', () => {
+    const a = makeChair({ state: 'waiting' }, { paneKey: 'tab-2:leaf-2' })
+    const model = buildChairBlockModel({
+      chair: makeChair(),
+      children: [a],
+      conversationName: null,
+      now: NOW,
+      childrenByParentPaneKey: new Map([[a.paneKey, [a]]])
+    })
+    expect(model.summary).toBe('1 needs you, 1 agent')
   })
 
   it('lets only retained chairs be dismissed', () => {

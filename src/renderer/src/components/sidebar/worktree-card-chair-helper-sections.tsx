@@ -3,13 +3,12 @@ import { ChevronRight, SquareTerminal } from 'lucide-react'
 import { AgentStateDot } from '@/components/AgentStateDot'
 import { cn } from '@/lib/utils'
 import { stopActivationKeyPropagation } from './chair-block-key-handling'
+import type { ChairBackgroundModel, ChairHelperModel } from './chair-block-model'
 import {
   backgroundCommandsLabel,
   finishedHelpersLabel,
-  runningHelpersLabel,
-  type ChairBackgroundModel,
-  type ChairHelperModel
-} from './chair-block-model'
+  runningHelpersLabel
+} from './chair-block-summary'
 
 const ROW_GRID = 'grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-1.5 px-1 py-px'
 
@@ -73,7 +72,7 @@ function RunningHelperRow({
       }}
     >
       <span className="flex h-[17px] items-center justify-center">
-        <AgentStateDot state="working" size="sm" />
+        <AgentStateDot state={helper.dot} size="sm" />
       </span>
       <span className="flex min-w-0 flex-col">
         <span className="truncate text-foreground/90" title={helper.task}>

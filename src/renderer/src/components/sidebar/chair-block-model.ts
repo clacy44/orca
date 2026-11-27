@@ -3,21 +3,21 @@ import { agentStateLabel } from '@/components/AgentStateDot'
 import type { DashboardAgentRow } from '@/components/dashboard/useDashboardData'
 import { lastEnteredDoneAt } from '@/components/dashboard/agent-finished-timestamp'
 import { getAgentRowPrimaryText } from '@/lib/agent-row-primary-text'
-import type { AgentSubagentSnapshot } from '../../../../shared/agent-status-types'
 import type { AgentWorkflowSnapshot } from '../../../../shared/agent-status-workflows'
 import { getAgentDotState } from './worktree-card-agent-summary'
 import { buildWorkflowRail, type WorkflowRail } from './workflow-rail-model'
+import {
+  clean,
+  formatShortAge,
+  subagentIdOf,
+  toHelper,
+  type ChairHelperModel
+} from './chair-block-helpers'
+import { plural, countNeedsYou, describeSummary } from './chair-block-summary'
+
+export type { ChairHelperModel } from './chair-block-helpers'
 
 export type ChairNowTone = 'muted' | 'attention'
-
-export type ChairHelperModel = {
-  key: string
-  task: string
-  agentType: string
-  model: string
-  age: string
-  state: 'running' | 'done'
-}
 
 export type ChairWorkflowModel = {
   id: string
@@ -48,72 +48,6 @@ export type ChairBlockModel = {
   /** Non-subagent children (spawned agent panes); the view renders each as its own block. */
   nested: DashboardAgentRow[]
   canDismiss: boolean
-}
-
-const SUBAGENT_TASK_ID_PREFIX = 'subagent:'
-const SUBAGENT_NAME_FROM_ID = /^a(.+)-[0-9a-f]{4,}$/i
-
-export function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`
-}
-
-export const runningHelpersLabel = (count: number): string =>
-  `${plural(count, 'helper', 'helpers')} running`
-export const finishedHelpersLabel = (count: number): string => `${count} finished`
-export const backgroundCommandsLabel = (count: number): string =>
-  plural(count, 'background command', 'background commands')
-
-export function formatShortAge(ts: number, now: number): string {
-  if (ts <= 0) {
-    return ''
-  }
-  const delta = now - ts
-  if (delta < 60_000) {
-    return 'now'
-  }
-  const minutes = Math.floor(delta / 60_000)
-  if (minutes < 60) {
-    return `${minutes}m`
-  }
-  const hours = Math.floor(minutes / 60)
-  return hours < 24 ? `${hours}h` : `${Math.floor(hours / 24)}d`
-}
-
-function clean(value: string | undefined): string {
-  return value?.trim() ?? ''
-}
-
-function subagentIdOf(row: DashboardAgentRow): string | undefined {
-  const taskId = row.entry.orchestration?.taskId
-  return taskId?.startsWith(SUBAGENT_TASK_ID_PREFIX)
-    ? taskId.slice(SUBAGENT_TASK_ID_PREFIX.length)
-    : undefined
-}
-
-function helperTask(id: string | undefined, description: string, agentType: string): string {
-  if (description) {
-    return description
-  }
-  const parsed = id ? SUBAGENT_NAME_FROM_ID.exec(id)?.[1]?.trim() : undefined
-  return parsed || agentType || 'Helper'
-}
-
-function toHelper(
-  row: DashboardAgentRow,
-  snapshot: AgentSubagentSnapshot | undefined,
-  now: number
-): ChairHelperModel {
-  const id = snapshot?.id ?? subagentIdOf(row)
-  const rawType = clean(snapshot?.agentType) || (row.agentType === 'unknown' ? '' : row.agentType)
-  const description = clean(snapshot?.description) || clean(row.entry.orchestration?.displayName)
-  return {
-    key: row.paneKey,
-    task: helperTask(id, description, rawType),
-    agentType: rawType,
-    model: clean(snapshot?.model) || clean(row.entry.model),
-    age: formatShortAge(row.startedAt, now),
-    state: row.state === 'idle' ? 'done' : 'running'
-  }
 }
 
 function toolSummary(entry: DashboardAgentRow['entry']): string {
@@ -159,28 +93,6 @@ function describeNow(
   return { text: lastMessage || primary || agentStateLabel('idle'), tone: 'muted' }
 }
 
-function describeSummary(counts: {
-  workflows: number
-  running: number
-  finished: number
-  background: number
-}): string {
-  const parts: string[] = []
-  if (counts.workflows > 0) {
-    parts.push(plural(counts.workflows, 'workflow', 'workflows'))
-  }
-  if (counts.running > 0) {
-    parts.push(runningHelpersLabel(counts.running))
-  }
-  if (counts.finished > 0) {
-    parts.push(finishedHelpersLabel(counts.finished))
-  }
-  if (counts.background > 0) {
-    parts.push(backgroundCommandsLabel(counts.background))
-  }
-  return parts.join(', ')
-}
-
 function sortWorkflows(workflows: readonly AgentWorkflowSnapshot[]): AgentWorkflowSnapshot[] {
   return [...workflows].sort((a, b) => {
     const aRunning = a.state === 'running' ? 0 : 1
@@ -198,8 +110,10 @@ export function buildChairBlockModel(args: {
   children: readonly DashboardAgentRow[]
   conversationName: string | null
   now: number
+  /** Lets the summary count attention in rows below the direct children. */
+  childrenByParentPaneKey?: ReadonlyMap<string, readonly DashboardAgentRow[]>
 }): ChairBlockModel {
-  const { chair, children, conversationName, now } = args
+  const { chair, children, conversationName, now, childrenByParentPaneKey } = args
   const snapshotsById = new Map((chair.entry.subagents ?? []).map((s) => [s.id, s]))
   const workflowSnapshots = chair.entry.workflows ?? []
   const workflowIds = new Set(workflowSnapshots.map((w) => w.id))
@@ -265,6 +179,10 @@ export function buildChairBlockModel(args: {
   const doneAt = lastEnteredDoneAt(chair)
   const startedAt = chair.startedAt > 0 ? chair.startedAt : chair.entry.stateStartedAt
   const subagentCount = children.length - nested.length
+  const needsYou = countNeedsYou(
+    [...nested, ...running, ...[...linked.values()].flat()],
+    childrenByParentPaneKey
+  )
   const openWork =
     runningHelpers.length +
     workflowSnapshots.filter((w) => w.state === 'running').length +
@@ -279,8 +197,10 @@ export function buildChairBlockModel(args: {
       openWork
     }),
     summary: describeSummary({
+      needsYou,
       workflows: workflows.length,
       running: runningHelpers.length,
+      nested: nested.length,
       finished: finishedHelpers.length,
       background: background.length
     }),

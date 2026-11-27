@@ -32,12 +32,16 @@ type PhaseGroup = {
   agents: WorkflowRailAgent[]
 }
 
-function groupAgentsByPhase(agents: readonly WorkflowRailAgent[]): PhaseGroup[] {
+function groupAgentsByPhase(
+  agents: readonly WorkflowRailAgent[],
+  phaseCount: number
+): PhaseGroup[] {
   const byPhase = new Map<number, WorkflowRailAgent[]>()
   const unassigned: WorkflowRailAgent[] = []
   for (const agent of agents) {
     const index = agent.phaseIndex
-    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+    // Why: an index past the declared phases has no title to show, so it joins the unphased group.
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= phaseCount) {
       unassigned.push(agent)
       continue
     }
@@ -79,7 +83,7 @@ function describeCurrentPhase(workflow: AgentWorkflowSnapshot, groups: PhaseGrou
   if (group.phaseIndex === undefined) {
     return `Agents ${done}/${group.agents.length}`
   }
-  const title = workflow.phases[group.phaseIndex]?.title ?? `Phase ${group.phaseIndex + 1}`
+  const title = workflow.phases[group.phaseIndex]?.title ?? ''
   const base = `${title} ${done}/${group.agents.length}`
   return workflow.phases.length > 1
     ? `${base}, phase ${group.phaseIndex + 1} of ${workflow.phases.length}`
@@ -95,7 +99,7 @@ export function buildWorkflowRail(
   agents: readonly WorkflowRailAgent[]
 ): WorkflowRail {
   const failed = workflow.state === 'failed'
-  const groups = groupAgentsByPhase(agents)
+  const groups = groupAgentsByPhase(agents, workflow.phases.length)
   const ticks: WorkflowRailTick[] = groups.flatMap((group, groupIndex) =>
     group.agents.map((agent, agentIndex) => ({
       state: tickState(agent, failed),

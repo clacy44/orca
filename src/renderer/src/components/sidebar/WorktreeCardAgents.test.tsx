@@ -240,7 +240,10 @@ describe('WorktreeCardAgents', () => {
     expect(markup).toContain('>Inspecting changes</div>')
     expect(markup).toContain('>Run tests</button>')
     expect(markup).not.toContain('data-focused-agent-pane="true"')
-    expect(markup).not.toContain('bg-worktree-sidebar-accent ')
+    // Class tokens, not a substring: the hover utilities also contain the fill's name.
+    const headerClasses = /class="([^"]*group\/chair-header[^"]*)"/.exec(markup)?.[1].split(' ')
+    expect(headerClasses).toBeDefined()
+    expect(headerClasses).not.toContain('bg-worktree-sidebar-accent')
   })
 
   it('keeps focused compact agent row text legible', async () => {
@@ -885,6 +888,8 @@ describe('WorktreeCardAgents', () => {
     expect(markup).toContain('Parent C')
     expect(markup).not.toContain('Child A')
     expect(markup).not.toContain('Child B')
+    // Each parent's collapsed summary counts its hidden spawned agent; Parent C has none.
+    expect(markup.match(/>1 agent<\/button>/g)).toHaveLength(2)
     expect(markup).not.toContain('compact-agent-row')
   })
 })

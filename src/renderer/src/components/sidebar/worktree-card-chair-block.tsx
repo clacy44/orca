@@ -48,8 +48,8 @@ export const ChairBlock = React.memo(function ChairBlock({
   const conversationName = useAgentRowConversationName(chair)
   const children = childrenByParentPaneKey.get(chair.paneKey) ?? NO_CHILDREN
   const model = useMemo(
-    () => buildChairBlockModel({ chair, children, conversationName, now }),
-    [chair, children, conversationName, now]
+    () => buildChairBlockModel({ chair, children, conversationName, now, childrenByParentPaneKey }),
+    [chair, children, conversationName, now, childrenByParentPaneKey]
   )
   const cacheTimer = usePromptCacheCountdownForPane(chair.paneKey, cacheTimerActive)
 

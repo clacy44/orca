@@ -105,10 +105,7 @@ export function ChairWorkflowRow({
                   }}
                 >
                   <span className="flex items-center justify-center">
-                    <AgentStateDot
-                      state={agent.state === 'running' ? 'working' : 'done'}
-                      size="sm"
-                    />
+                    <AgentStateDot state={agent.state === 'done' ? 'done' : agent.dot} size="sm" />
                   </span>
                   <span className="truncate text-foreground/90">{agent.task}</span>
                   {agent.model && (
