@@ -122,6 +122,17 @@ describe('buildWorkflowRail', () => {
     expect(rail.phaseText).toBe('Agents 0/2')
   })
 
+  it('falls back to "Phase <n>" for a declared phase whose title is blank', () => {
+    const rail = buildWorkflowRail(workflow({ phases: [{ title: 'Plan' }, { title: '   ' }] }), [
+      { state: 'idle', phaseIndex: 0 },
+      { state: 'working', phaseIndex: 1 }
+    ])
+    expect(rail.phaseText).toBe('Phase 2 0/1, phase 2 of 2')
+    expect(
+      buildWorkflowRail(workflow({ phases: [{ title: '' }] }), agents(2, 'working', 0)).phaseText
+    ).toBe('Phase 1 0/2')
+  })
+
   it('names no phase when every linked agent is past the declared phases', () => {
     const rail = buildWorkflowRail(workflow(), agents(1, 'working', 3))
     expect(rail.phaseText).toBe('Agents 0/1')

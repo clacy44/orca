@@ -13,7 +13,7 @@ import {
   toHelper,
   type ChairHelperModel
 } from './chair-block-helpers'
-import { plural, countNeedsYou, describeSummary } from './chair-block-summary'
+import { plural, countNeedsYou, describeSummary, needsYouLabel } from './chair-block-summary'
 
 export type { ChairHelperModel } from './chair-block-helpers'
 
@@ -41,6 +41,8 @@ export type ChairBlockModel = {
   dot: AgentDotState
   now: { text: string; tone: ChairNowTone }
   summary: string
+  /** Leading "N needs you" part of `summary`, or '' when nothing waits on the user. */
+  summaryAttention: string
   workflows: ChairWorkflowModel[]
   running: ChairHelperModel[]
   finished: ChairHelperModel[]
@@ -181,7 +183,8 @@ export function buildChairBlockModel(args: {
   const subagentCount = children.length - nested.length
   const needsYou = countNeedsYou(
     [...nested, ...running, ...[...linked.values()].flat()],
-    childrenByParentPaneKey
+    childrenByParentPaneKey,
+    chair.paneKey
   )
   const openWork =
     runningHelpers.length +
@@ -204,6 +207,7 @@ export function buildChairBlockModel(args: {
       finished: finishedHelpers.length,
       background: background.length
     }),
+    summaryAttention: needsYou > 0 ? needsYouLabel(needsYou) : '',
     workflows,
     running: runningHelpers,
     finished: finishedHelpers,

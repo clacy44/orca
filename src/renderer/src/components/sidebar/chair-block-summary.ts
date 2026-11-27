@@ -11,14 +11,17 @@ export const finishedHelpersLabel = (count: number): string => `${count} finishe
 export const backgroundCommandsLabel = (count: number): string =>
   plural(count, 'background command', 'background commands')
 
-const needsYouLabel = (count: number): string => `${count} ${count === 1 ? 'needs' : 'need'} you`
+export const needsYouLabel = (count: number): string =>
+  `${count} ${count === 1 ? 'needs' : 'need'} you`
 
 /** Rows, and every row beneath them, that wait on the user (waiting or blocked). */
 export function countNeedsYou(
   rows: readonly DashboardAgentRow[],
-  childrenByParentPaneKey?: ReadonlyMap<string, readonly DashboardAgentRow[]>
+  childrenByParentPaneKey?: ReadonlyMap<string, readonly DashboardAgentRow[]>,
+  /** The owning chair; a malformed loop back to it must not count it. */
+  ownerPaneKey?: string
 ): number {
-  const seen = new Set<string>()
+  const seen = new Set<string>(ownerPaneKey === undefined ? [] : [ownerPaneKey])
   const visit = (row: DashboardAgentRow): number => {
     if (seen.has(row.paneKey)) {
       return 0

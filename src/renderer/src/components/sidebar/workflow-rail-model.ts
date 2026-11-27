@@ -83,7 +83,7 @@ function describeCurrentPhase(workflow: AgentWorkflowSnapshot, groups: PhaseGrou
   if (group.phaseIndex === undefined) {
     return `Agents ${done}/${group.agents.length}`
   }
-  const title = workflow.phases[group.phaseIndex]?.title ?? ''
+  const title = workflow.phases[group.phaseIndex]?.title.trim() || `Phase ${group.phaseIndex + 1}`
   const base = `${title} ${done}/${group.agents.length}`
   return workflow.phases.length > 1
     ? `${base}, phase ${group.phaseIndex + 1} of ${workflow.phases.length}`

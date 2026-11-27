@@ -283,6 +283,27 @@ describe('buildChairBlockModel children', () => {
     expect(model.summary).toBe('1 needs you, 1 agent')
   })
 
+  it('never counts the chair itself when a nested pane loops back to it', () => {
+    const chair = makeChair({ state: 'waiting' })
+    const nested = makeChair({ paneKey: 'tab-2:leaf-2' }, { paneKey: 'tab-2:leaf-2' })
+    const model = buildChairBlockModel({
+      chair,
+      children: [nested],
+      conversationName: null,
+      now: NOW,
+      childrenByParentPaneKey: new Map([[nested.paneKey, [chair]]])
+    })
+    expect(model.summary).toBe('1 agent')
+    expect(model.summaryAttention).toBe('')
+  })
+
+  it('exposes the attention part of the summary separately', () => {
+    const model = build({}, [snapshot('b1', { state: 'blocked' }), snapshot('ok')])
+    expect(model.summary).toBe('1 needs you, 2 helpers running')
+    expect(model.summaryAttention).toBe('1 needs you')
+    expect(build({}, [snapshot('ok')]).summaryAttention).toBe('')
+  })
+
   it('lets only retained chairs be dismissed', () => {
     expect(build({}, [], [], { rowSource: 'retained' }).canDismiss).toBe(true)
     expect(build({}, [], [], { rowSource: 'live' }).canDismiss).toBe(false)

@@ -421,6 +421,27 @@ describe('ChairBlock', () => {
     expect(screen.queryByText('worker-pane')).not.toBeInTheDocument()
   })
 
+  it('colours only the needs-you part of the summary with the question colour', () => {
+    const bare = { subagents: [], workflows: [], backgroundCommands: [] }
+    const waiting = makeChair({ ...bare, state: 'waiting' }, { paneKey: 'tab-2:leaf-2' })
+    render(<Harness chair={makeChair(bare)} extraChildren={[waiting]} />)
+
+    const summary = screen.getByRole('button', { name: '1 needs you, 1 agent' })
+    const attention = summary.querySelector('[data-chair-summary-attention]')
+    expect(attention).toHaveTextContent('1 needs you')
+    expect(attention).toHaveClass('text-agent-question-text')
+    expect(summary).toHaveClass('text-muted-foreground')
+    expect(summary).not.toHaveClass('text-agent-question-text')
+  })
+
+  it('renders no attention span when nothing waits on the user', () => {
+    render(<Harness chair={makeChair()} />)
+
+    const summary = screen.getByRole('button', { name: /1 workflow, 1 helper running/ })
+    expect(summary.querySelector('[data-chair-summary-attention]')).toBeNull()
+    expect(summary.querySelector('.text-agent-question-text')).toBeNull()
+  })
+
   it('draws a blocked helper and a waiting workflow agent with their own dots, not the working one', async () => {
     const user = userEvent.setup()
     const chair = makeChair({

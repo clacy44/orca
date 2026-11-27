@@ -203,6 +203,8 @@ export const ChairBlock = React.memo(function ChairBlock({
           type="button"
           draggable={false}
           aria-expanded={false}
+          // Why: the coloured attention span splits the text; keep one clean accessible name.
+          aria-label={model.summary}
           onClick={toggleChair}
           onKeyDown={stopActivationKeyPropagation}
           onMouseDown={stopMouseDown}
@@ -212,7 +214,16 @@ export const ChairBlock = React.memo(function ChairBlock({
             FOCUS_RING
           )}
         >
-          {model.summary}
+          {model.summaryAttention ? (
+            <>
+              <span className="text-agent-question-text" data-chair-summary-attention>
+                {model.summaryAttention}
+              </span>
+              {model.summary.slice(model.summaryAttention.length)}
+            </>
+          ) : (
+            model.summary
+          )}
         </button>
       )}
       {open && hasContent && (
