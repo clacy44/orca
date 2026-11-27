@@ -141,6 +141,23 @@ describe('restoreShedStatusFields', () => {
     ).toBe('fresh')
   })
 
+  it('restores shed workflows and background commands within the same turn only', () => {
+    const workflows = [
+      { id: 'toolu_w', name: 'ship', phases: [], state: 'running' as const, startedAt: 1 }
+    ]
+    const backgroundCommands = [{ id: 'b1', kind: 'shell', label: 'sleep 15', startedAt: 1 }]
+    const withDetail = { ...cached, workflows, backgroundCommands }
+    const restored = restoreShedStatusFields(shed, ['workflows', 'backgroundCommands'], withDetail)
+    expect(restored.workflows).toEqual(workflows)
+    expect(restored.backgroundCommands).toEqual(backgroundCommands)
+    expect(
+      restoreShedStatusFields(shed, ['workflows'], withDetail).backgroundCommands
+    ).toBeUndefined()
+    const nextTurn = { ...shed, prompt: 'next prompt' }
+    expect(restoreShedStatusFields(nextTurn, ['workflows'], withDetail)).toBe(nextTurn)
+    expect(restoreShedStatusFields(shed, [], withDetail)).toBe(shed)
+  })
+
   it('is a no-op with no cached payload for the pane', () => {
     expect(restoreShedStatusFields(shed, ['subagents'], undefined)).toBe(shed)
   })

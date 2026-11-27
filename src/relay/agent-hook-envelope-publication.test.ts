@@ -171,6 +171,37 @@ describe('publishAgentHookEnvelope', () => {
     }
   })
 
+  it('sheds workflows and background commands before the assistant message', () => {
+    const primary = makeBoundedClient(16384)
+    const dispatcher = new RelayDispatcher(primary.write, primary.options)
+    try {
+      const envelope = makeEnvelope({ lastAssistantMessage: 128, subagents: 2 })
+      envelope.payload.workflows = [
+        {
+          id: 'toolu_w',
+          name: 'ship',
+          description: 'd'.repeat(20_000),
+          phases: [],
+          state: 'running',
+          startedAt: 1
+        }
+      ]
+      envelope.payload.backgroundCommands = [
+        { id: 'b1', kind: 'shell', label: 'sleep 15', startedAt: 1 }
+      ]
+      publishAgentHookEnvelope(dispatcher, envelope)
+
+      const [published] = decodeEnvelopes(primary)
+      expect(published.payload.workflows).toBeUndefined()
+      expect(published.payload.backgroundCommands).toBeDefined()
+      expect(published.payload.lastAssistantMessage).toBe('a'.repeat(128))
+      expect(published.payload.subagents).toHaveLength(2)
+      expect(published.shedFields).toEqual(['workflows'])
+    } finally {
+      dispatcher.dispose()
+    }
+  })
+
   it('logs only when the final single-sink envelope is actually dropped', () => {
     const primary = makeBoundedClient(16384)
     const dispatcher = new RelayDispatcher(primary.write, primary.options)

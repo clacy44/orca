@@ -39,7 +39,22 @@ import {
   upsertWorkingClaudeSubagent,
   type ClaudeSubagentRoster
 } from './claude-subagent-roster'
-import { readClaudeBackgroundAgentTasks } from './claude-background-task-inventory'
+import {
+  readClaudeBackgroundAgentTasks,
+  readClaudeBackgroundCommands
+} from './claude-background-task-inventory'
+import type { AgentBackgroundCommandSnapshot } from './agent-status-workflows'
+import {
+  recordClaudeAgentToolSpawn,
+  resolveClaudeSubagentMetaDetails,
+  resolveClaudeSubagentSpawnDetails,
+  type ClaudePendingSpawns
+} from './claude-subagent-spawn-details'
+import {
+  foldClaudeBackgroundTasksIntoWorkflows,
+  recordClaudeWorkflowToolEvent,
+  type TrackedClaudeWorkflow
+} from './claude-workflow-tracker'
 import {
   codexRosterEffectiveState,
   codexRosterToSnapshots,
@@ -123,6 +138,7 @@ function capOpenCodeHookText(text: string): string {
 
 /** Bound paneKey size (real keys are well under 200); caps per-pane caches against pathological input. Exported so non-HTTP ingest (`ingestRemote`) applies the same cap as defense-in-depth. */
 export const MAX_PANE_KEY_LEN = 200
+const CLAUDE_META_PROBE_LIMIT = 3
 const CLAUDE_PROMPT_ID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
 export function normalizeClaudePromptId(value: unknown): string | undefined {
@@ -144,6 +160,12 @@ export type HookListenerState = {
   ampCompletedCacheKeys: Set<string>
   /** Live subagents/teammates per Claude pane; survives turn boundaries since background children outlive the lead turn. */
   claudeSubagentRosterByPaneKey: Map<string, ClaudeSubagentRoster>
+  /** Agent/Task spawn calls not yet matched to a SubagentStart, used to name the child. */
+  claudePendingSpawnsByPaneKey: Map<string, ClaudePendingSpawns>
+  /** The lead's Workflow tool calls per Claude pane. */
+  claudeWorkflowsByPaneKey: Map<string, TrackedClaudeWorkflow[]>
+  /** Running non-agent background commands from the latest lead inventory, with first-seen times. */
+  claudeBackgroundCommandsByPaneKey: Map<string, AgentBackgroundCommandSnapshot[]>
   /** Last state from the LEAD session's own events (subagent events carry agent_id, excluded), so a SubagentStop can re-emit pane status; `interrupted` persists so the eventual done still carries it. */
   claudeLeadStateByPaneKey: Map<string, ClaudeLeadTurnState>
   /** One-normalization provenance marker for a status backed only by restored child state. */
@@ -188,6 +210,9 @@ export function createHookListenerState(): HookListenerState {
     antigravityCompletedTranscriptByPaneKey: new Map(),
     ampCompletedCacheKeys: new Set(),
     claudeSubagentRosterByPaneKey: new Map(),
+    claudePendingSpawnsByPaneKey: new Map(),
+    claudeWorkflowsByPaneKey: new Map(),
+    claudeBackgroundCommandsByPaneKey: new Map(),
     claudeLeadStateByPaneKey: new Map(),
     claudeUnconfirmedRestoredStatusPaneKeys: new Set(),
     claudeRunningNonAgentTaskPaneKeys: new Set(),
@@ -206,6 +231,7 @@ export function clearPaneCacheState(state: HookListenerState, paneKey: string): 
   deletePaneScopedCacheEntry(state.antigravityCompletedTranscriptByPaneKey, paneKey)
   deletePaneScopedSetEntry(state.ampCompletedCacheKeys, paneKey)
   state.claudeSubagentRosterByPaneKey.delete(paneKey)
+  clearClaudePaneDetailState(state, paneKey)
   state.claudeLeadStateByPaneKey.delete(paneKey)
   state.claudeUnconfirmedRestoredStatusPaneKeys.delete(paneKey)
   state.claudeRunningNonAgentTaskPaneKeys.delete(paneKey)
@@ -214,6 +240,13 @@ export function clearPaneCacheState(state: HookListenerState, paneKey: string): 
   state.codexSubagentRosterByPaneKey.delete(paneKey)
   state.codexSubagentTranscriptByPaneKey.delete(paneKey)
   state.codexLeadStateByPaneKey.delete(paneKey)
+}
+
+/** Drops the hook-derived workflow, spawn, and background-command detail for a pane. */
+function clearClaudePaneDetailState(state: HookListenerState, paneKey: string): void {
+  state.claudePendingSpawnsByPaneKey.delete(paneKey)
+  state.claudeWorkflowsByPaneKey.delete(paneKey)
+  state.claudeBackgroundCommandsByPaneKey.delete(paneKey)
 }
 
 function movePaneScopedMapEntries<T>(
@@ -254,6 +287,9 @@ export function movePaneCacheState(
   movePaneScopedMapEntries(state.antigravityCompletedTranscriptByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedSetEntries(state.ampCompletedCacheKeys, fromPaneKey, toPaneKey)
   movePaneScopedMapEntries(state.claudeSubagentRosterByPaneKey, fromPaneKey, toPaneKey)
+  movePaneScopedMapEntries(state.claudePendingSpawnsByPaneKey, fromPaneKey, toPaneKey)
+  movePaneScopedMapEntries(state.claudeWorkflowsByPaneKey, fromPaneKey, toPaneKey)
+  movePaneScopedMapEntries(state.claudeBackgroundCommandsByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedMapEntries(state.claudeLeadStateByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedSetEntries(state.claudeUnconfirmedRestoredStatusPaneKeys, fromPaneKey, toPaneKey)
   movePaneScopedSetEntries(state.claudeRunningNonAgentTaskPaneKeys, fromPaneKey, toPaneKey)
@@ -300,6 +336,9 @@ export function clearAllListenerCaches(state: HookListenerState): void {
   state.warnedVersions.clear()
   state.warnedEnvs.clear()
   state.claudeSubagentRosterByPaneKey.clear()
+  state.claudePendingSpawnsByPaneKey.clear()
+  state.claudeWorkflowsByPaneKey.clear()
+  state.claudeBackgroundCommandsByPaneKey.clear()
   state.claudeLeadStateByPaneKey.clear()
   state.claudeUnconfirmedRestoredStatusPaneKeys.clear()
   state.claudeRunningNonAgentTaskPaneKeys.clear()
@@ -797,6 +836,9 @@ const TOOL_INPUT_KEYS_BY_TOOL: Record<string, readonly string[]> = {
   ask_question: ['question', 'questions'],
   ask_permission: ['Action', 'Target', 'Reason'],
   spawn_subagent: ['prompt', 'description', 'subagent_type'],
+  Agent: ['description'],
+  Task: ['description'],
+  Workflow: ['name', 'scriptPath'],
   open_page: ['url']
 }
 
@@ -2665,12 +2707,26 @@ function normalizeClaudeSubagentLifecycleEvent(
     const agentId = lifecycleId
     if (eventName === 'SubagentStart') {
       roster = getOrCreateClaudeSubagentRoster(state, paneKey)
+      const agentType = readString(hookPayload, 'agent_type')
+      const pendingSpawns = state.claudePendingSpawnsByPaneKey.get(paneKey) ?? new Map()
       upsertWorkingClaudeSubagent(
         roster,
         agentId,
-        { agentType: readString(hookPayload, 'agent_type') },
+        {
+          agentType,
+          ...resolveClaudeSubagentSpawnDetails(
+            pendingSpawns,
+            hookPayload,
+            agentId,
+            agentType,
+            state.claudeWorkflowsByPaneKey.get(paneKey)
+          )
+        },
         Date.now()
       )
+      if (pendingSpawns.size === 0) {
+        state.claudePendingSpawnsByPaneKey.delete(paneKey)
+      }
     } else {
       if (roster) {
         const tracked = roster.get(agentId)
@@ -2680,6 +2736,7 @@ function normalizeClaudeSubagentLifecycleEvent(
         stopClaudeSubagent(roster, agentId)
         endedChildWork = wasWorking && roster.get(agentId)?.state !== 'working'
       }
+      foldClaudeWorkflowInventory(state, paneKey, hookPayload, false)
       // Why: a blocked child that dies without another tool event would pin its permission/question wait on the pane forever — nothing else references that agent again.
       clearClaudePendingWaitForAgent(state, paneKey, (waitingAgentId) => waitingAgentId === agentId)
     }
@@ -2708,6 +2765,7 @@ function normalizeClaudeSubagentLifecycleEvent(
 /** Sync the Claude lead-turn record when the SERVER infers an interrupt outside the hook stream (Ctrl+C with a missed Stop); else a later child lifecycle event resurrects the cancelled pane. */
 export function markClaudeLeadTurnInterrupted(state: HookListenerState, paneKey: string): void {
   state.claudeLeadStateByPaneKey.set(paneKey, { state: 'done', interrupted: true })
+  clearClaudePaneDetailState(state, paneKey)
   state.claudeRunningNonAgentTaskPaneKeys.delete(paneKey)
   state.claudeActiveSessionCronPaneKeys.delete(paneKey)
   state.claudeBackgroundInventoryObservedPaneKeys.delete(paneKey)
@@ -2733,6 +2791,9 @@ export function seedClaudeSubagentRosterFromSnapshots(
       startedAt: snapshot.startedAt,
       agentType: snapshot.agentType,
       description: snapshot.description,
+      model: snapshot.model,
+      workflowId: snapshot.workflowId,
+      phaseIndex: snapshot.phaseIndex,
       // Why: the seed can be a phantom (child finished while Orca was down, SubagentStop lost); let a PRESENT background_tasks list omitting the id remove it, not gate the pane 'working' forever.
       backgroundTasksAuthoritative: true,
       // Why: an idle parent never emits that list, so the inventory reap alone can strand the seed; mark it for the liveness reap below.
@@ -2830,6 +2891,108 @@ function buildClaudeCachedLeadStatusPayload(
   })
 }
 
+/** Remembers Agent/Task spawns (any origin) and lead Workflow calls so later child/status events can name them. */
+function recordClaudeToolDetail(
+  state: HookListenerState,
+  eventName: unknown,
+  paneKey: string,
+  hookPayload: Record<string, unknown>,
+  isLeadEvent: boolean
+): void {
+  const toolName = hookPayload['tool_name']
+  if (toolName === 'Agent' || toolName === 'Task') {
+    const pending = state.claudePendingSpawnsByPaneKey.get(paneKey) ?? new Map()
+    recordClaudeAgentToolSpawn(pending, eventName, hookPayload, Date.now())
+    if (pending.size > 0) {
+      state.claudePendingSpawnsByPaneKey.set(paneKey, pending)
+    }
+  } else if (toolName === 'Workflow' && isLeadEvent) {
+    const workflows = state.claudeWorkflowsByPaneKey.get(paneKey) ?? []
+    recordClaudeWorkflowToolEvent(workflows, eventName, hookPayload, Date.now())
+    if (workflows.length > 0) {
+      state.claudeWorkflowsByPaneKey.set(paneKey, workflows)
+    }
+  }
+}
+
+/** Keeps a child live from its own tool event; meta.json may land after SubagentStart, so an unnamed child re-probes it a few times. */
+function upsertClaudeChildFromToolEvent(
+  state: HookListenerState,
+  paneKey: string,
+  agentId: string,
+  hookPayload: Record<string, unknown>
+): void {
+  const roster = getOrCreateClaudeSubagentRoster(state, paneKey)
+  const tracked = roster.get(agentId)
+  const shouldProbe = !tracked?.description && (tracked?.metaProbes ?? 0) < CLAUDE_META_PROBE_LIMIT
+  const pendingSpawns = state.claudePendingSpawnsByPaneKey.get(paneKey) ?? new Map()
+  const details = shouldProbe
+    ? resolveClaudeSubagentMetaDetails(
+        pendingSpawns,
+        hookPayload,
+        agentId,
+        state.claudeWorkflowsByPaneKey.get(paneKey)
+      )
+    : null
+  upsertWorkingClaudeSubagent(
+    roster,
+    agentId,
+    { agentType: readString(hookPayload, 'agent_type'), ...details },
+    Date.now()
+  )
+  const updated = roster.get(agentId)
+  if (shouldProbe && updated) {
+    updated.metaProbes = (updated.metaProbes ?? 0) + 1
+  }
+  if (pendingSpawns.size === 0) {
+    state.claudePendingSpawnsByPaneKey.delete(paneKey)
+  }
+}
+
+/** Folds a hook's `background_tasks` workflow entries into the pane's workflows; only lead inventories may prove a run gone. */
+function foldClaudeWorkflowInventory(
+  state: HookListenerState,
+  paneKey: string,
+  hookPayload: Record<string, unknown>,
+  authoritativeAbsence: boolean
+): void {
+  const tasks = hookPayload['background_tasks']
+  if (!Array.isArray(tasks)) {
+    return
+  }
+  const workflows = state.claudeWorkflowsByPaneKey.get(paneKey) ?? []
+  foldClaudeBackgroundTasksIntoWorkflows(workflows, tasks, Date.now(), { authoritativeAbsence })
+  if (workflows.length > 0) {
+    state.claudeWorkflowsByPaneKey.set(paneKey, workflows)
+  }
+}
+
+/** Replaces the pane's background commands from a lead inventory, keeping first-seen times across turns. */
+function updateClaudeBackgroundCommands(
+  state: HookListenerState,
+  paneKey: string,
+  hookPayload: Record<string, unknown>,
+  interrupted: boolean
+): void {
+  const commands = readClaudeBackgroundCommands(hookPayload)
+  if (commands === undefined) {
+    return
+  }
+  const previous = state.claudeBackgroundCommandsByPaneKey.get(paneKey)
+  const now = Date.now()
+  const next = interrupted
+    ? []
+    : commands.map((command) => ({
+        ...command,
+        startedAt: previous?.find((known) => known.id === command.id)?.startedAt ?? now
+      }))
+  if (next.length > 0) {
+    state.claudeBackgroundCommandsByPaneKey.set(paneKey, next)
+  } else {
+    state.claudeBackgroundCommandsByPaneKey.delete(paneKey)
+  }
+}
+
 function normalizeClaudeEvent(
   state: HookListenerState,
   eventName: unknown,
@@ -2870,6 +3033,7 @@ function normalizeClaudeEvent(
     // Why: a new process owns the pane; stale children/tasks/crons must not gate the
     // fresh session's idle row back up to 'working' (same reset Codex does on SessionStart).
     state.claudeSubagentRosterByPaneKey.delete(paneKey)
+    clearClaudePaneDetailState(state, paneKey)
     state.claudeRunningNonAgentTaskPaneKeys.delete(paneKey)
     state.claudeActiveSessionCronPaneKeys.delete(paneKey)
     state.claudeBackgroundInventoryObservedPaneKeys.delete(paneKey)
@@ -2932,6 +3096,8 @@ function normalizeClaudeEvent(
       interrupted === true
     )
     state.claudeBackgroundInventoryObservedPaneKeys.add(paneKey)
+    updateClaudeBackgroundCommands(state, paneKey, hookPayload, interrupted === true)
+    foldClaudeWorkflowInventory(state, paneKey, hookPayload, true)
   } else if (eventAgentId === undefined && isTurnBoundary) {
     // Why: R316 — a lead turn boundary with no inventory leaves the pane's background work unknown.
     state.claudeBackgroundInventoryObservedPaneKeys.delete(paneKey)
@@ -2948,6 +3114,8 @@ function normalizeClaudeEvent(
   }
 
   const eventToolUseId = readFirstString(hookPayload, ['tool_use_id', 'toolUseId'])
+  // Why: before the sibling-completion early return below, so a racing Workflow completion is still recorded.
+  recordClaudeToolDetail(state, eventName, paneKey, hookPayload, eventAgentId === undefined)
   const previousTool = state.lastToolByPaneKey.get(paneKey)
   const isParallelSiblingCompletionDuringQuestion =
     eventAgentId === undefined &&
@@ -2972,12 +3140,7 @@ function normalizeClaudeEvent(
       ? eventAgentId
       : undefined
   if (eventAgentId && (subagentOriginId || isWaitingInducing)) {
-    upsertWorkingClaudeSubagent(
-      getOrCreateClaudeSubagentRoster(state, paneKey),
-      eventAgentId,
-      { agentType: readString(hookPayload, 'agent_type') },
-      Date.now()
-    )
+    upsertClaudeChildFromToolEvent(state, paneKey, eventAgentId, hookPayload)
   }
   if (subagentOriginId) {
     const lead = state.claudeLeadStateByPaneKey.get(paneKey)
@@ -3048,6 +3211,7 @@ function normalizeClaudeEvent(
   })
 
   if (interrupted && eventAgentId === undefined) {
+    state.claudeBackgroundCommandsByPaneKey.delete(paneKey)
     state.claudeRunningNonAgentTaskPaneKeys.delete(paneKey)
     state.claudeActiveSessionCronPaneKeys.delete(paneKey)
     state.claudeBackgroundInventoryObservedPaneKeys.delete(paneKey)
@@ -3113,7 +3277,9 @@ function buildClaudeStatusPayload(
     lastAssistantMessage: snapshot.lastAssistantMessage,
     interrupted: options.interrupted,
     sessionBoundary: options.sessionBoundary,
-    subagents: claudeRosterToSnapshots(state.claudeSubagentRosterByPaneKey.get(paneKey))
+    subagents: claudeRosterToSnapshots(state.claudeSubagentRosterByPaneKey.get(paneKey)),
+    workflows: state.claudeWorkflowsByPaneKey.get(paneKey),
+    backgroundCommands: state.claudeBackgroundCommandsByPaneKey.get(paneKey)
   })
 }
 

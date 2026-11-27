@@ -21,6 +21,13 @@ export type ClaudeSubagentRoster = Map<string, TrackedClaudeSubagent>
 export type TrackedClaudeSubagent = {
   agentType?: string
   description?: string
+  /** Model the spawn request named (from the pending Agent/Task tool call). */
+  model?: string
+  /** Workflow (tool_use_id) + phase this child is linked to, when known. */
+  workflowId?: string
+  phaseIndex?: number
+  /** Times the listener re-read the child's meta.json hoping for a description. */
+  metaProbes?: number
   startedAt: number
   /** 'idle' = teammate between mailbox turns: alive/resumable, row stays
    *  visible but must not gate the pane 'working'. */
@@ -63,7 +70,13 @@ export function isClaudeTeammateLifecycleId(id: string): boolean {
 export function upsertWorkingClaudeSubagent(
   roster: ClaudeSubagentRoster,
   id: string,
-  fields: { agentType?: string; description?: string },
+  fields: {
+    agentType?: string
+    description?: string
+    model?: string
+    workflowId?: string
+    phaseIndex?: number
+  },
   now: number
 ): void {
   if (id.length === 0 || id.length > CLAUDE_SUBAGENT_ID_MAX_LENGTH) {
@@ -74,6 +87,9 @@ export function upsertWorkingClaudeSubagent(
     existing.state = 'working'
     existing.agentType = fields.agentType ?? existing.agentType
     existing.description = fields.description ?? existing.description
+    existing.model = fields.model ?? existing.model
+    existing.workflowId = fields.workflowId ?? existing.workflowId
+    existing.phaseIndex = fields.phaseIndex ?? existing.phaseIndex
     // Why: live activity proves the lifecycle stream owns this id again;
     // background_tasks omission must stop reaping it (teammate-shaped ids
     // never appear there). The fold re-tags its own recreations after this.
@@ -92,7 +108,10 @@ export function upsertWorkingClaudeSubagent(
     state: 'working',
     startedAt: now,
     agentType: fields.agentType,
-    description: fields.description
+    description: fields.description,
+    model: fields.model,
+    workflowId: fields.workflowId,
+    phaseIndex: fields.phaseIndex
   })
 }
 
@@ -345,7 +364,10 @@ export function claudeRosterToSnapshots(
       state: tracked.state,
       startedAt: tracked.startedAt,
       agentType: tracked.agentType,
-      description: tracked.description
+      description: tracked.description,
+      model: tracked.model,
+      workflowId: tracked.workflowId,
+      phaseIndex: tracked.phaseIndex
     })
   }
   // Why: hook arrival order is not stable across reconciles; sort so equal

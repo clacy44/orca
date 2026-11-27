@@ -13,6 +13,10 @@ import {
   type ParsedAgentStatusPayload
 } from '../../../../shared/agent-status-types'
 import {
+  agentBackgroundCommandsEqual,
+  agentWorkflowsEqual
+} from '../../../../shared/agent-status-workflows'
+import {
   agentProviderSessionsEqual,
   getAgentResumeArgv,
   isResumableTuiAgent,
@@ -2166,6 +2170,15 @@ export const createAgentStatusSlice: StateCreator<AppState, [], [], AgentStatusS
           subagents: agentSubagentsEqual(existing?.subagents, payload.subagents)
             ? existing?.subagents
             : payload.subagents,
+          workflows: agentWorkflowsEqual(existing?.workflows, payload.workflows)
+            ? existing?.workflows
+            : payload.workflows,
+          backgroundCommands: agentBackgroundCommandsEqual(
+            existing?.backgroundCommands,
+            payload.backgroundCommands
+          )
+            ? existing?.backgroundCommands
+            : payload.backgroundCommands,
           ...(providerSession ? { providerSession } : {}),
           ...(promptInteractionKey ? { promptInteractionKey } : {}),
           ...(payload.restoredUnconfirmed ? { restoredUnconfirmed: true } : {}),
@@ -2234,6 +2247,8 @@ export const createAgentStatusSlice: StateCreator<AppState, [], [], AgentStatusS
             entry.lastAssistantMessage !== existing.lastAssistantMessage ||
             entry.orchestration !== existing.orchestration ||
             entry.subagents !== existing.subagents ||
+            entry.workflows !== existing.workflows ||
+            entry.backgroundCommands !== existing.backgroundCommands ||
             entry.providerSession !== existing.providerSession ||
             entry.interrupted !== existing.interrupted)
         const retentionRelevantChange =

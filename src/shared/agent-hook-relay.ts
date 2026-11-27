@@ -129,14 +129,18 @@ export const AGENT_HOOK_SHED_FIELDS_KEY = 'shedFields' as const
 const AGENT_HOOK_SHED_SUBAGENTS_DIGEST_PREFIX = 'subagents:sha256:'
 
 function subagentRosterDigest(subagents: readonly AgentSubagentSnapshot[]): string {
-  const stableRoster = subagents.map(({ id, state, startedAt, agentType, model, description }) => [
-    id,
-    state,
-    startedAt,
-    agentType ?? null,
-    model ?? null,
-    description ?? null
-  ])
+  const stableRoster = subagents.map(
+    ({ id, state, startedAt, agentType, model, description, workflowId, phaseIndex }) => [
+      id,
+      state,
+      startedAt,
+      agentType ?? null,
+      model ?? null,
+      description ?? null,
+      workflowId ?? null,
+      phaseIndex ?? null
+    ]
+  )
   return createHash('sha256').update(JSON.stringify(stableRoster)).digest('base64url')
 }
 
@@ -183,18 +187,32 @@ export function restoreShedStatusFields(
   if (!previous || !Array.isArray(shedFields) || shedFields.length === 0) {
     return payload
   }
+  const sameTurn = hasMatchingTurnIdentity(payload, previous)
   const subagents =
     payload.subagents === undefined &&
-    hasMatchingTurnIdentity(payload, previous) &&
+    sameTurn &&
     hasMatchingShedSubagentsField(shedFields, previous)
       ? previous.subagents
       : undefined
-  if (subagents === undefined) {
+  // Why: display-only detail is shed by plain field name; restore it only within the same turn.
+  const workflows =
+    payload.workflows === undefined && sameTurn && shedFields.includes('workflows')
+      ? previous.workflows
+      : undefined
+  const backgroundCommands =
+    payload.backgroundCommands === undefined &&
+    sameTurn &&
+    shedFields.includes('backgroundCommands')
+      ? previous.backgroundCommands
+      : undefined
+  if (subagents === undefined && workflows === undefined && backgroundCommands === undefined) {
     return payload
   }
   return {
     ...payload,
-    subagents
+    ...(subagents !== undefined ? { subagents } : {}),
+    ...(workflows !== undefined ? { workflows } : {}),
+    ...(backgroundCommands !== undefined ? { backgroundCommands } : {})
   }
 }
 

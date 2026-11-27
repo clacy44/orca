@@ -529,3 +529,53 @@ describe('restored-row liveness reap', () => {
     expect(roster.has('aprobe1-6d3cb5b5')).toBe(false)
   })
 })
+
+describe('spawn detail fields', () => {
+  it('carries model and the workflow link from upsert into snapshots', () => {
+    const roster: ClaudeSubagentRoster = new Map()
+    upsertWorkingClaudeSubagent(
+      roster,
+      'a1',
+      {
+        agentType: 'fast-worker',
+        description: 'Map tree',
+        model: 'sonnet',
+        workflowId: 'toolu_w',
+        phaseIndex: 2
+      },
+      100
+    )
+    expect(claudeRosterToSnapshots(roster)).toEqual([
+      {
+        id: 'a1',
+        state: 'working',
+        startedAt: 100,
+        agentType: 'fast-worker',
+        description: 'Map tree',
+        model: 'sonnet',
+        workflowId: 'toolu_w',
+        phaseIndex: 2
+      }
+    ])
+  })
+
+  it('keeps earlier detail when a later upsert omits it and lets new detail win', () => {
+    const roster: ClaudeSubagentRoster = new Map()
+    upsertWorkingClaudeSubagent(
+      roster,
+      'a1',
+      { model: 'sonnet', workflowId: 'w1', phaseIndex: 0 },
+      100
+    )
+    upsertWorkingClaudeSubagent(roster, 'a1', { agentType: 'x' }, 200)
+    expect(roster.get('a1')).toMatchObject({ model: 'sonnet', workflowId: 'w1', phaseIndex: 0 })
+    upsertWorkingClaudeSubagent(roster, 'a1', { model: 'opus', phaseIndex: 1 }, 300)
+    expect(roster.get('a1')).toMatchObject({ model: 'opus', workflowId: 'w1', phaseIndex: 1 })
+  })
+
+  it('does not set metaProbes on upsert (the listener owns that counter)', () => {
+    const roster: ClaudeSubagentRoster = new Map()
+    upsertWorkingClaudeSubagent(roster, 'a1', {}, 100)
+    expect(roster.get('a1')?.metaProbes).toBeUndefined()
+  })
+})

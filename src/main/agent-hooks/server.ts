@@ -1141,7 +1141,9 @@ export class AgentHookServer {
         prompt: payload.prompt,
         agentType: payload.agentType,
         ...(restored.state === 'done' && restored.interrupted ? { interrupted: true } : {}),
-        ...(payload.subagents ? { subagents: payload.subagents } : {})
+        ...(payload.subagents ? { subagents: payload.subagents } : {}),
+        ...(payload.workflows ? { workflows: payload.workflows } : {}),
+        ...(payload.backgroundCommands ? { backgroundCommands: payload.backgroundCommands } : {})
       }
     })
     console.debug('[agent-hooks] inferred resolved question status', {
@@ -2994,6 +2996,14 @@ export class AgentHookServer {
           prunedLegacyClaudeSubagents +=
             (entry.payload.subagents?.length ?? 0) - (hydratedPayload.subagents?.length ?? 0)
           entry.payload = hydratedPayload
+        }
+        if (
+          entry.payload.workflows !== undefined ||
+          entry.payload.backgroundCommands !== undefined
+        ) {
+          // Why: workflow and background-command liveness can't be proven after a restart; a live hook re-earns them.
+          const { workflows: _workflows, backgroundCommands: _commands, ...rest } = entry.payload
+          entry.payload = rest
         }
         if (entry.payload.state !== 'done') {
           // Why: the terminal transition may have fired while no receiver was up; restore as unconfirmed, never as live truth.

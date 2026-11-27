@@ -618,3 +618,48 @@ describe('normalizeAgentStatusPayload matches the JSON round trip', () => {
     }
   })
 })
+
+describe('workflows and background commands on the status payload', () => {
+  const workflow = {
+    id: 'toolu_w',
+    name: 'ship',
+    phases: [{ title: 'Plan' }],
+    state: 'running',
+    startedAt: 5
+  }
+  const command = { id: 'b1', kind: 'shell', label: 'sleep 15', startedAt: 6 }
+
+  it('keeps well-formed detail and drops malformed detail', () => {
+    expect(
+      normalizeAgentStatusPayload({
+        state: 'working',
+        workflows: [workflow, { id: 3 }],
+        backgroundCommands: [command, null]
+      })
+    ).toMatchObject({ workflows: [workflow], backgroundCommands: [command] })
+    expect(
+      normalizeAgentStatusPayload({ state: 'working', workflows: 'x', backgroundCommands: [] })
+    ).toMatchObject({ workflows: undefined, backgroundCommands: undefined })
+  })
+
+  it('round-trips the subagent workflow link and rejects out-of-range phase indexes', () => {
+    const parsed = normalizeAgentStatusPayload({
+      state: 'working',
+      subagents: [
+        { id: 'a1', state: 'working', startedAt: 1, workflowId: 'toolu_w', phaseIndex: 2 },
+        { id: 'a2', state: 'working', startedAt: 1, workflowId: 'toolu_w', phaseIndex: -1 },
+        { id: 'a3', state: 'working', startedAt: 1, phaseIndex: 1.5 }
+      ]
+    })
+    expect(parsed?.subagents?.[0]).toMatchObject({ workflowId: 'toolu_w', phaseIndex: 2 })
+    expect(parsed?.subagents?.[1]).not.toHaveProperty('phaseIndex')
+    expect(parsed?.subagents?.[2]).not.toHaveProperty('phaseIndex')
+  })
+
+  it('treats a changed workflow link as a different subagent list', () => {
+    const base = [{ id: 'a1', state: 'working' as const, startedAt: 1 }]
+    expect(agentSubagentsEqual(base, [{ ...base[0] }])).toBe(true)
+    expect(agentSubagentsEqual(base, [{ ...base[0], workflowId: 'w' }])).toBe(false)
+    expect(agentSubagentsEqual(base, [{ ...base[0], phaseIndex: 0 }])).toBe(false)
+  })
+})

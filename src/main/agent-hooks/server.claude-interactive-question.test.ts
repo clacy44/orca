@@ -214,6 +214,35 @@ describe('inferQuestionAnswered', () => {
     expect(entry.interactivePrompt).toBeUndefined()
   })
 
+  it('keeps workflows and background commands across the answered-question status', () => {
+    const server = new AgentHookServer()
+    const workflows = [
+      { id: 'toolu_w', name: 'ship', phases: [], state: 'running' as const, startedAt: 1 }
+    ]
+    const backgroundCommands = [{ id: 'b1', kind: 'shell', label: 'sleep 15', startedAt: 2 }]
+    server.ingestRemote(
+      {
+        paneKey: PANE_KEY,
+        tabId: 'tab-question',
+        worktreeId: 'worktree-question',
+        hookEventName: 'PreToolUse',
+        toolUseId: 'tool-question',
+        payload: {
+          state: 'waiting',
+          agentType: 'claude',
+          toolName: 'AskUserQuestion',
+          workflows,
+          backgroundCommands
+        }
+      },
+      'connection-1'
+    )
+
+    expect(server.inferQuestionAnswered(answeredRequestFromSnapshot(server))).toBe(true)
+    const [entry] = server.getStatusSnapshot()
+    expect(entry).toMatchObject({ state: 'working', workflows, backgroundCommands })
+  })
+
   it('clears a PermissionRequest-shaped AskUserQuestion wait (newer Claude)', () => {
     const server = new AgentHookServer()
     ingestClaudeStatus(server, {

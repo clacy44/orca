@@ -1,4 +1,5 @@
 import { AGENT_STATUS_MAX_SUBAGENTS } from './agent-status-types'
+import { AGENT_STATUS_MAX_BACKGROUND_COMMANDS } from './agent-status-workflows'
 
 const CLAUDE_TERMINAL_BACKGROUND_TASK_STATUSES = new Set([
   'idle',
@@ -94,4 +95,46 @@ export function readClaudeBackgroundAgentTasks(hookPayload: Record<string, unkno
     })
   }
   return { present: true, tasks, truncated, hasRunningNonAgentTask }
+}
+
+/** A running non-agent background task (shell, monitor, ...) from `background_tasks`. */
+export type ClaudeBackgroundCommand = { id: string; kind: string; label: string }
+
+/** Running non-agent entries of `background_tasks`; undefined when the field is absent/malformed so callers keep what they tracked. */
+export function readClaudeBackgroundCommands(
+  hookPayload: Record<string, unknown>
+): ClaudeBackgroundCommand[] | undefined {
+  const raw = hookPayload['background_tasks']
+  if (!Array.isArray(raw)) {
+    return undefined
+  }
+  const commands: ClaudeBackgroundCommand[] = []
+  for (const item of raw) {
+    if (commands.length >= AGENT_STATUS_MAX_BACKGROUND_COMMANDS) {
+      break
+    }
+    if (typeof item !== 'object' || item === null) {
+      continue
+    }
+    const obj = item as Record<string, unknown>
+    const kind = typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : ''
+    const status = typeof obj.status === 'string' ? obj.status.trim().toLowerCase() : ''
+    const label = [obj.description, obj.command].find(
+      (value): value is string => typeof value === 'string' && value.trim().length > 0
+    )
+    if (
+      kind.length === 0 ||
+      kind === 'subagent' ||
+      kind === 'teammate' ||
+      kind === 'workflow' ||
+      CLAUDE_TERMINAL_BACKGROUND_TASK_STATUSES.has(status) ||
+      typeof obj.id !== 'string' ||
+      obj.id.trim().length === 0 ||
+      label === undefined
+    ) {
+      continue
+    }
+    commands.push({ id: obj.id.trim(), kind, label })
+  }
+  return commands
 }

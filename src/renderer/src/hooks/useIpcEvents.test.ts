@@ -6381,6 +6381,73 @@ describe('useIpcEvents agent status snapshot integration', () => {
     )
   })
 
+  it('carries workflows and background commands from a pushed status into the store', async () => {
+    const setAgentStatus = vi.fn()
+    const onSetListenerRef: { current: ((data: AgentStatusSetData) => void) | null } = {
+      current: null
+    }
+    const storeState: StoreLike = buildStoreState({
+      setAgentStatus,
+      workspaceSessionReady: true,
+      tabsByWorktree: {
+        'wt-1': [{ id: 'tab-future', ptyId: 'pty-1', worktreeId: 'wt-1', title: 'Future Tab' }]
+      },
+      terminalLayoutsByTabId: {
+        'tab-future': {
+          root: { type: 'leaf', leafId: FUTURE_LEAF_ID },
+          activeLeafId: FUTURE_LEAF_ID,
+          expandedLeafId: null
+        }
+      }
+    })
+    stubReactSyncEffect()
+    vi.doMock('../store', () => ({
+      useAppStore: { subscribe: vi.fn(() => () => {}), getState: () => storeState }
+    }))
+    stubAuxiliaryModules()
+    vi.stubGlobal(
+      'window',
+      buildWindowApi({
+        getSnapshot: vi.fn(() => Promise.resolve([])),
+        onSet: (cb) => {
+          onSetListenerRef.current = cb
+          return () => {}
+        }
+      })
+    )
+    const { useIpcEvents } = await import('./useIpcEvents')
+    useIpcEvents()
+    await Promise.resolve()
+    if (typeof onSetListenerRef.current !== 'function') {
+      throw new Error('Expected agentStatus.onSet listener to be registered')
+    }
+
+    const workflows = [
+      { id: 'toolu_w', name: 'ship', phases: [{ title: 'Plan' }], state: 'running', startedAt: 1 }
+    ]
+    const backgroundCommands = [{ id: 'b1', kind: 'shell', label: 'sleep 15', startedAt: 2 }]
+    onSetListenerRef.current({
+      paneKey: FUTURE_PANE_KEY,
+      state: 'working',
+      prompt: 'p',
+      agentType: 'claude',
+      workflows,
+      backgroundCommands,
+      receivedAt: 1_700_000_000_100,
+      stateStartedAt: 1_699_999_999_100
+    } as AgentStatusSetData)
+    await Promise.resolve()
+
+    expect(setAgentStatus).toHaveBeenCalledWith(
+      FUTURE_PANE_KEY,
+      expect.objectContaining({ workflows, backgroundCommands }),
+      expect.anything(),
+      expect.anything(),
+      expect.anything(),
+      undefined
+    )
+  })
+
   it('applies a large snapshot with one status and two bounded title publications', async () => {
     const paneCount = 100
     const snapshot: AgentStatusSetData[] = []

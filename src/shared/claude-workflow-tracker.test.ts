@@ -1,0 +1,328 @@
+import { describe, expect, it } from 'vitest'
+import {
+  foldClaudeBackgroundTasksIntoWorkflows,
+  parseWorkflowScriptMeta,
+  recordClaudeWorkflowToolEvent,
+  type TrackedClaudeWorkflow
+} from './claude-workflow-tracker'
+import { AGENT_STATUS_MAX_WORKFLOWS, type AgentWorkflowSnapshot } from './agent-status-workflows'
+
+const SCRIPT = `// release workflow
+export const meta = {
+  name: 'release-train', // inline comment
+  /* block */ description: \`Ship the release\`,
+  "phases": [{ title: 'Plan' }, { title: "Build", note: 3 }, { title: 'Ship', },],
+  flags: [true, false, null, -1.5e2],
+}
+
+export default async function run(ctx) {
+  await ctx.agent('x')
+}
+`
+
+describe('parseWorkflowScriptMeta', () => {
+  it('extracts name, description, and phase titles', () => {
+    expect(parseWorkflowScriptMeta(SCRIPT)).toEqual({
+      name: 'release-train',
+      description: 'Ship the release',
+      phases: [{ title: 'Plan' }, { title: 'Build' }, { title: 'Ship' }]
+    })
+  })
+
+  it('handles escapes and a partial meta', () => {
+    expect(parseWorkflowScriptMeta("export const meta = { name: 'a\\'b\\n\\u0041' }")).toEqual({
+      name: "a'b\nA",
+      phases: []
+    })
+  })
+
+  it('returns null when there is no meta export', () => {
+    expect(parseWorkflowScriptMeta('const meta = { name: "x" }')).toBeNull()
+    expect(parseWorkflowScriptMeta('')).toBeNull()
+  })
+
+  it('returns null for hostile or unsupported scripts without throwing', () => {
+    const hostile = [
+      'export const meta = { name: `a${process.exit()}` }',
+      'export const meta = { name: `a${}` }',
+      'export const meta = { name: foo() }',
+      'export const meta = { name: String(1) }',
+      'export const meta = { ...other }',
+      'export const meta = { name: a + b }',
+      'export const meta = { name: (() => 1)() }',
+      'export const meta = { name: x }',
+      'export const meta = { [computed]: 1 }',
+      'export const meta = { name: "unterminated',
+      'export const meta = { name: /* open',
+      'export const meta = { name: "a" ',
+      "export const meta = { name: 'a\\u00zz' }",
+      `export const meta = { name: "${'x'.repeat(1024 * 1024)}" }`,
+      `export const meta = { phases: [${'['.repeat(50)}${']'.repeat(50)}] }`,
+      `export const meta = { phases: [${Array.from({ length: 3000 }, () => '1').join(',')}] }`
+    ]
+    for (const script of hostile) {
+      expect(parseWorkflowScriptMeta(script)).toBeNull()
+    }
+  })
+
+  it('does not pollute prototypes through __proto__ keys', () => {
+    parseWorkflowScriptMeta('export const meta = { "__proto__": { polluted: true }, name: "x" }')
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+  })
+
+  it('only reads the first 16 KB', () => {
+    const padded = `${' '.repeat(17 * 1024)}export const meta = { name: 'late' }`
+    expect(parseWorkflowScriptMeta(padded)).toBeNull()
+  })
+})
+
+const record = (
+  workflows: TrackedClaudeWorkflow[],
+  payload: Record<string, unknown>,
+  now: number
+): void => recordClaudeWorkflowToolEvent(workflows, payload.hook_event_name, payload, now)
+
+const event = (name: string, toolUseId: string, toolInput?: Record<string, unknown>) => ({
+  hook_event_name: name,
+  tool_name: 'Workflow',
+  tool_use_id: toolUseId,
+  ...(toolInput ? { tool_input: toolInput } : {})
+})
+
+describe('recordClaudeWorkflowToolEvent', () => {
+  it('records the script shape with its meta', () => {
+    const workflows: AgentWorkflowSnapshot[] = []
+    record(workflows, event('PreToolUse', 'w1', { script: SCRIPT }), 10)
+    expect(workflows).toEqual([
+      {
+        id: 'w1',
+        name: 'release-train',
+        description: 'Ship the release',
+        phases: [{ title: 'Plan' }, { title: 'Build' }, { title: 'Ship' }],
+        state: 'running',
+        startedAt: 10
+      }
+    ])
+  })
+
+  it('falls back to the scriptPath basename, the name input, then a generic label', () => {
+    const workflows: AgentWorkflowSnapshot[] = []
+    record(
+      workflows,
+      event('PreToolUse', 'w1', { scriptPath: '/repo/.claude/workflows/ship.js' }),
+      1
+    )
+    record(workflows, event('PreToolUse', 'w2', { name: 'by-name' }), 2)
+    record(workflows, event('PreToolUse', 'w3', {}), 3)
+    record(workflows, event('PreToolUse', 'w4', { script: 'not a workflow' }), 4)
+    expect(workflows.map((w) => [w.id, w.name, w.phases])).toEqual([
+      ['w1', 'ship.js', []],
+      ['w2', 'by-name', []],
+      ['w3', 'Workflow', []],
+      ['w4', 'Workflow', []]
+    ])
+  })
+
+  it('keeps a workflow running on PostToolUse and fails it on PostToolUseFailure', () => {
+    const workflows: AgentWorkflowSnapshot[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'a' }), 1)
+    record(workflows, event('PreToolUse', 'w2', { name: 'b' }), 2)
+    record(workflows, event('PostToolUse', 'w1'), 5)
+    record(workflows, event('PostToolUseFailure', 'w2'), 6)
+    expect(workflows).toMatchObject([
+      { id: 'w1', state: 'running' },
+      { id: 'w2', state: 'failed', endedAt: 6 }
+    ])
+    expect(workflows[0]).not.toHaveProperty('endedAt')
+    record(workflows, event('PostToolUse', 'w2'), 9)
+    expect(workflows[1]).toMatchObject({ state: 'failed', endedAt: 6 })
+  })
+
+  it('records the run id and task id from the launch PostToolUse without finishing', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'a' }), 1)
+    record(
+      workflows,
+      {
+        ...event('PostToolUse', 'w1'),
+        tool_response: { runId: 'wf_abc-123def', taskId: 'task_9' }
+      },
+      2
+    )
+    expect(workflows[0]).toMatchObject({
+      state: 'running',
+      runId: 'wf_abc-123def',
+      taskId: 'task_9'
+    })
+
+    record(workflows, event('PreToolUse', 'w2', { name: 'b' }), 3)
+    record(
+      workflows,
+      {
+        ...event('PostToolUse', 'w2'),
+        tool_response: 'Started workflow wf_zz99yy88 {"task_id": "bg-7"} done'
+      },
+      4
+    )
+    expect(workflows[1]).toMatchObject({ state: 'running', runId: 'wf_zz99yy88', taskId: 'bg-7' })
+
+    record(workflows, event('PreToolUse', 'w3', { name: 'c' }), 5)
+    record(
+      workflows,
+      {
+        ...event('PostToolUse', 'w3'),
+        tool_response: { text: '{"taskId": "t3", "run": "wf_q1w2e3r4"}' }
+      },
+      6
+    )
+    expect(workflows[2]).toMatchObject({ runId: 'wf_q1w2e3r4', taskId: 't3' })
+  })
+
+  it('ignores malformed or oversized tool responses', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'a' }), 1)
+    for (const tool_response of [
+      undefined,
+      null,
+      42,
+      { runId: 'wf_', taskId: { nested: 1 } },
+      { pad: 'x'.repeat(9000), runId: 'wf_late-run-id' }
+    ]) {
+      record(workflows, { ...event('PostToolUse', 'w1'), tool_response }, 2)
+    }
+    expect(workflows[0].runId).toBeUndefined()
+    expect(workflows[0].taskId).toBeUndefined()
+    expect(workflows[0].state).toBe('running')
+  })
+
+  it('ignores other tools, unknown finishes, and a repeated start', () => {
+    const workflows: AgentWorkflowSnapshot[] = []
+    record(workflows, { ...event('PreToolUse', 'x'), tool_name: 'Bash' }, 1)
+    record(workflows, event('PostToolUse', 'never-started'), 2)
+    record(workflows, event('PreToolUse', 'w1', { name: 'a' }), 3)
+    record(workflows, event('PreToolUse', 'w1', { name: 'again' }), 4)
+    expect(workflows).toHaveLength(1)
+    expect(workflows[0]).toMatchObject({ name: 'a', startedAt: 3 })
+  })
+
+  it('past the cap drops the oldest finished workflow first', () => {
+    const workflows: AgentWorkflowSnapshot[] = []
+    for (let i = 0; i < AGENT_STATUS_MAX_WORKFLOWS; i++) {
+      record(workflows, event('PreToolUse', `w${i}`, { name: `n${i}` }), i)
+    }
+    record(workflows, event('PostToolUseFailure', 'w3'), 50)
+    record(workflows, event('PreToolUse', 'new', { name: 'new' }), 60)
+    expect(workflows).toHaveLength(AGENT_STATUS_MAX_WORKFLOWS)
+    expect(workflows.map((w) => w.id)).not.toContain('w3')
+    expect(workflows.map((w) => w.id)).toContain('w0')
+    expect(workflows.at(-1)?.id).toBe('new')
+  })
+
+  it('past the cap with nothing finished drops the oldest running workflow', () => {
+    const workflows: AgentWorkflowSnapshot[] = []
+    for (let i = 0; i < AGENT_STATUS_MAX_WORKFLOWS + 1; i++) {
+      record(workflows, event('PreToolUse', `w${i}`, { name: `n${i}` }), i)
+    }
+    expect(workflows).toHaveLength(AGENT_STATUS_MAX_WORKFLOWS)
+    expect(workflows[0].id).toBe('w1')
+  })
+})
+
+describe('foldClaudeBackgroundTasksIntoWorkflows', () => {
+  const entry = (over: Record<string, unknown> = {}) => ({
+    id: 'task_9',
+    type: 'workflow',
+    status: 'running',
+    description: 'Release train',
+    name: 'ship',
+    ...over
+  })
+  const launched = (): TrackedClaudeWorkflow[] => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'ship' }), 1)
+    record(workflows, { ...event('PostToolUse', 'w1'), tool_response: { taskId: 'task_9' } }, 2)
+    return workflows
+  }
+  const fold = (workflows: TrackedClaudeWorkflow[], tasks: unknown, now = 10, lead = true) =>
+    foldClaudeBackgroundTasksIntoWorkflows(workflows, tasks, now, { authoritativeAbsence: lead })
+
+  it('matches by task id and follows the entry status', () => {
+    const workflows = launched()
+    fold(workflows, [entry()])
+    expect(workflows[0]).toMatchObject({ id: 'w1', state: 'running', entryId: 'task_9' })
+    fold(workflows, [entry({ status: 'pending' })])
+    expect(workflows[0].state).toBe('running')
+    fold(workflows, [entry({ status: 'completed' })], 20)
+    expect(workflows[0]).toMatchObject({ state: 'done', endedAt: 20 })
+    expect(workflows).toHaveLength(1)
+  })
+
+  it('maps failed and killed to failed', () => {
+    for (const status of ['failed', 'killed']) {
+      const workflows = launched()
+      fold(workflows, [entry({ status })], 20)
+      expect(workflows[0]).toMatchObject({ state: 'failed', endedAt: 20 })
+    }
+  })
+
+  it('falls back to the first unmatched running workflow with the same name', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'ship' }), 1)
+    record(workflows, event('PreToolUse', 'w2', { name: 'ship' }), 2)
+    fold(workflows, [entry({ id: 'e1' })])
+    fold(workflows, [entry({ id: 'e1' }), entry({ id: 'e2' })])
+    expect(workflows.map((w) => [w.id, w.entryId])).toEqual([
+      ['w1', 'e1'],
+      ['w2', 'e2']
+    ])
+  })
+
+  it('adds a workflow for an unmatched entry', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    fold(workflows, [entry({ id: 'e5', name: undefined, status: 'completed' })], 30)
+    expect(workflows).toEqual([
+      {
+        id: 'e5',
+        name: 'Workflow',
+        description: 'Release train',
+        phases: [],
+        state: 'done',
+        startedAt: 30,
+        endedAt: 30,
+        entryId: 'e5'
+      }
+    ])
+    fold(workflows, [entry({ id: 'e5', status: 'completed' })], 40)
+    expect(workflows).toHaveLength(1)
+  })
+
+  it('marks a matched running workflow done when it leaves a present inventory', () => {
+    const workflows = launched()
+    fold(workflows, [entry()])
+    fold(workflows, [{ id: 's1', type: 'shell', status: 'running', command: 'x' }], 50)
+    expect(workflows[0]).toMatchObject({ state: 'done', endedAt: 50 })
+  })
+
+  it('keeps workflows running when the inventory is absent, malformed, or non-authoritative', () => {
+    const workflows = launched()
+    fold(workflows, [entry()])
+    fold(workflows, undefined)
+    fold(workflows, 'junk')
+    fold(workflows, [null])
+    expect(workflows[0].state).toBe('running')
+    fold(workflows, [], 60, false)
+    expect(workflows[0].state).toBe('running')
+  })
+
+  it('never finishes a workflow that was not matched to an entry', () => {
+    const workflows = launched()
+    fold(workflows, [])
+    expect(workflows[0].state).toBe('running')
+  })
+
+  it('ignores non-workflow and malformed entries', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    fold(workflows, [entry({ type: 'shell' }), entry({ id: 7 }), null, 'x', entry({ type: 7 })])
+    expect(workflows).toEqual([])
+  })
+})

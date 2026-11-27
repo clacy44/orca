@@ -7998,6 +7998,47 @@ describe('Last-status persistence', () => {
     }
   })
 
+  it('strips persisted workflows and background commands on hydration', async () => {
+    mkdirSync(join(userDataPath, 'agent-hooks'), { recursive: true })
+    const receivedAt = recentTs()
+    writeFileSync(
+      lastStatusPath(),
+      JSON.stringify({
+        version: 2,
+        entries: {
+          [PANE]: {
+            paneKey: PANE,
+            tabId: 'tab-1',
+            worktreeId: 'wt-1',
+            receivedAt,
+            stateStartedAt: recentTs(-1000),
+            payload: {
+              state: 'working',
+              prompt: 'ship it',
+              agentType: 'claude',
+              workflows: [
+                { id: 'toolu_w', name: 'ship', phases: [], state: 'running', startedAt: 1 }
+              ],
+              backgroundCommands: [{ id: 'b1', kind: 'shell', label: 'sleep 15', startedAt: 1 }]
+            }
+          }
+        }
+      }),
+      'utf8'
+    )
+
+    const server = new AgentHookServer()
+    await server.start({ env: 'production', userDataPath })
+    try {
+      const [entry] = server.getStatusSnapshot()
+      expect(entry).toMatchObject({ state: 'working', prompt: 'ship it' })
+      expect(entry).not.toHaveProperty('workflows')
+      expect(entry).not.toHaveProperty('backgroundCommands')
+    } finally {
+      server.stop()
+    }
+  })
+
   it('restores Codex child hierarchy and reaps unconfirmed children on the next root Stop', async () => {
     mkdirSync(join(userDataPath, 'agent-hooks'), { recursive: true })
     const receivedAt = recentTs()

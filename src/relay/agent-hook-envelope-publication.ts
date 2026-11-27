@@ -6,6 +6,7 @@ import {
 } from '../shared/agent-hook-relay'
 import type { RelayDispatcher } from './dispatcher'
 
+// Why: workflow and background-command detail is display-only and re-sent on the next event, so it sheds before everything else.
 // Why: shed the biggest, most reconstructible fields first — state/paneKey must survive or the pane
 // stays stuck on its last spinner, and an over-capacity frame is now dropped rather than sent.
 // Why: interactivePrompt is last on purpose — a blocking question is load-bearing (without its card
@@ -13,7 +14,13 @@ import type { RelayDispatcher } from './dispatcher'
 // only because it is cheaper to rebuild, NOT because it is cosmetic: a missing roster blanks live
 // subagent rows and unblocks pane hibernation, which is why shed fields are named on the wire —
 // `restoreShedStatusFields` re-attaches the restorable ones from Orca's cached payload.
-const SHED_ORDER = ['lastAssistantMessage', 'subagents', 'interactivePrompt'] as const
+const SHED_ORDER = [
+  'workflows',
+  'backgroundCommands',
+  'lastAssistantMessage',
+  'subagents',
+  'interactivePrompt'
+] as const
 
 // Why: these envelopes are fire-and-forget state snapshots — no ack, no producer-side retry — and
 // the only other delivery path is the reattach replay. A queue-full drop would otherwise leave the
