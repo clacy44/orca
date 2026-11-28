@@ -51,8 +51,9 @@ const PS_ENV_ASSIGNMENT = new RegExp(
 // Flag names are matched as one bounded token, then tested, so no pattern backtracks across the name.
 const LONG_FLAG = /(--[\w-]+)(=|\s+)("[^"]*"|'[^']*'|\S+)/g
 const SECRET_FLAG_NAME = /token|password|passwd|secret|api[-_]?key|auth|credential/i
-const SECRET_HEADER =
-  /(^|\s)(-H|--header)(\s+)(["']?)(authorization|x-api-key|cookie)(\s*:\s*)[^"'\n]*/gi
+const SECRET_HEADER_NAME = /auth|token|api[-_]?key|cookie|secret/i
+const HEADER_FLAG = /(^|\s)(-H|--header)(=|\s+)(["']?)([\w-]+)(\s*:\s*)[^"'\n]*/gi
+const USER_FLAG = /(^|\s)(-u|--user)(=|\s+)("[^"]*"|'[^']*'|\S+)/g
 const URL_CREDENTIALS = /(\w+:\/\/)[^\s/@:]+:[^\s/@]+@/g
 
 export type BackgroundCommandDescription = { title: string; context?: string }
@@ -98,16 +99,22 @@ export function redactCommandSecrets(text: string): string {
         SECRET_FLAG_NAME.test(flag) ? `${flag}${joint}${REDACTED}` : match
       )
       .replace(
-        SECRET_HEADER,
+        HEADER_FLAG,
         (
-          _match,
+          match,
           lead: string,
           flag: string,
-          gap: string,
+          joint: string,
           quote: string,
           name: string,
           colon: string
-        ) => `${lead}${flag}${gap}${quote}${name}${colon}${REDACTED}`
+        ) =>
+          SECRET_HEADER_NAME.test(name)
+            ? `${lead}${flag}${joint}${quote}${name}${colon}${REDACTED}`
+            : match
+      )
+      .replace(USER_FLAG, (match, lead: string, flag: string, joint: string, value: string) =>
+        value.includes(':') ? `${lead}${flag}${joint}${REDACTED}` : match
       )
       .replace(URL_CREDENTIALS, `$1${REDACTED}@`)
   } catch {

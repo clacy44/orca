@@ -131,7 +131,9 @@ export function readClaudeBackgroundCommands(
     const obj = item as Record<string, unknown>
     const kind = typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : ''
     const status = typeof obj.status === 'string' ? obj.status.trim().toLowerCase() : ''
-    const description = readTrimmedString(obj.description)
+    const rawDescription = readTrimmedString(obj.description)
+    const description =
+      rawDescription === undefined ? undefined : redactCommandSecrets(rawDescription)
     // Why: the raw command line leaves the listener; secrets in it must not.
     const rawCommand = readTrimmedString(obj.command)
     const command = rawCommand === undefined ? undefined : redactCommandSecrets(rawCommand)

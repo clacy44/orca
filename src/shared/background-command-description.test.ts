@@ -178,6 +178,17 @@ describe('redactCommandSecrets', () => {
     ['curl -H "Authorization: Bearer xyz" https://h', 'curl -H "Authorization: …" https://h'],
     ["curl --header 'X-Api-Key: xyz' https://h", "curl --header 'X-Api-Key: …' https://h"],
     ['curl -H "Accept: text/html" https://h', 'curl -H "Accept: text/html" https://h'],
+    ["curl -H 'X-Auth-Token: xyz' https://h", "curl -H 'X-Auth-Token: …' https://h"],
+    ["curl -H 'PRIVATE-TOKEN: xyz' https://h", "curl -H 'PRIVATE-TOKEN: …' https://h"],
+    [
+      'curl --header="Authorization: Bearer xyz" https://h',
+      'curl --header="Authorization: …" https://h'
+    ],
+    ['curl -u user:pass https://h', 'curl -u … https://h'],
+    ['curl --user user:pass https://h', 'curl --user … https://h'],
+    ["curl --user 'user:p w' https://h", 'curl --user … https://h'],
+    ['curl -u user https://h', 'curl -u user https://h'],
+    ['docker run -u node img', 'docker run -u node img'],
     ['git clone https://u:pw@h/x', 'git clone https://…@h/x'],
     ['tool --auth-token=xyz', 'tool --auth-token=…'],
     ['tool --access-token xyz', 'tool --access-token …'],

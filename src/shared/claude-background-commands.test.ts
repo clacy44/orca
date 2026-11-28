@@ -101,6 +101,24 @@ describe('readClaudeBackgroundCommands', () => {
     expect(plain.command).toBe('FARM_DB=replset bash farm.sh')
   })
 
+  it('redacts secrets from the description too', () => {
+    const [row] =
+      readClaudeBackgroundCommands({
+        background_tasks: [
+          {
+            id: 'b1',
+            type: 'shell',
+            status: 'running',
+            description: 'Deploy with GITHUB_TOKEN=ghp_x and --password hunter2',
+            command: 'deploy.sh'
+          }
+        ]
+      }) ?? []
+    expect(row.description).not.toContain('ghp_x')
+    expect(row.description).not.toContain('hunter2')
+    expect(row.label).toBe(row.description)
+  })
+
   it('caps the list', () => {
     const tasks = Array.from({ length: AGENT_STATUS_MAX_BACKGROUND_COMMANDS + 5 }, (_, i) => ({
       ...RUNNING_SHELL,
