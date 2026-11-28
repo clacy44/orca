@@ -85,6 +85,23 @@ describe('refreshClaudeWorkflowAgents', () => {
     expect(w.agents?.map((a) => a.state)).toEqual(['running', 'done'])
   })
 
+  it('keeps an agent done once marked, even after the seen set evicts it', () => {
+    sidecar('a1', { description: 'design-a' })
+    const w = workflow()
+    noteClaudeWorkflowAgentSeen(w, 'a1')
+    refreshClaudeWorkflowAgents(w, transcriptPath, undefined, 1000)
+    expect(w.agents?.[0].state).toBe('done')
+    for (let i = 0; i < 200; i++) {
+      noteClaudeWorkflowAgentSeen(w, `x${i}`)
+    }
+    expect(w.seenAgentIds?.has('a1')).toBe(false)
+    refreshClaudeWorkflowAgents(w, transcriptPath, undefined, 20_000)
+    expect(w.agents?.[0].state).toBe('done')
+    // A live roster row is stronger evidence and revives it.
+    refreshClaudeWorkflowAgents(w, transcriptPath, live(['a1', 'working']), 40_000)
+    expect(w.agents?.[0].state).toBe('running')
+  })
+
   it('counts an agent noted at SubagentStart as seen', () => {
     sidecar('a1', { description: 'design-a' })
     const w = workflow()

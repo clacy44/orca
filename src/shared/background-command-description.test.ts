@@ -172,10 +172,39 @@ describe('redactCommandSecrets', () => {
     ['mkdir -p build && ssh -p 22 host', 'mkdir -p build && ssh -p 22 host'],
     ['docker run -p 8080:80 img', 'docker run -p 8080:80 img'],
     ['mkdir -p dir/sub', 'mkdir -p dir/sub'],
-    ['x --tokenizer fast', 'x --tokenizer fast']
+    ['x --tokenizer fast', 'x --tokenizer …'],
+    ['FOO=1;TOKEN=abc x', 'FOO=1;TOKEN=… x'],
+    ['FOO=1&&TOKEN=abc x', 'FOO=1&&TOKEN=… x'],
+    ['curl -H "Authorization: Bearer xyz" https://h', 'curl -H "Authorization: …" https://h'],
+    ["curl --header 'X-Api-Key: xyz' https://h", "curl --header 'X-Api-Key: …' https://h"],
+    ['curl -H "Accept: text/html" https://h', 'curl -H "Accept: text/html" https://h'],
+    ['git clone https://u:pw@h/x', 'git clone https://…@h/x'],
+    ['tool --auth-token=xyz', 'tool --auth-token=…'],
+    ['tool --access-token xyz', 'tool --access-token …'],
+    ['tool --api_key xyz', 'tool --api_key …'],
+    ['tool --client-secret "x y"', 'tool --client-secret …'],
+    ["$env:API_KEY = 'xyz'; run", '$env:API_KEY = …; run'],
+    ['ssh -p 22 host', 'ssh -p 22 host'],
+    ['git clone https://h/x', 'git clone https://h/x'],
+    [
+      "cd 'C:/Users/Calvin/orchestration/runs/x' && bash run.sh",
+      "cd 'C:/Users/Calvin/orchestration/runs/x' && bash run.sh"
+    ]
   ]
   it.each(REDACTIONS)('%s', (input, expected) => {
     expect(redactCommandSecrets(input)).toBe(expected)
+  })
+
+  it('handles pathological 2000-char inputs quickly without throwing', () => {
+    const unit = ['=', '-', ':', '"', "'", '--a', 'A=', '-H "a', 'x://a:', '$env:A ']
+    const inputs = unit.map((u) => u.repeat(Math.ceil(2000 / u.length)).slice(0, 2000))
+    inputs.push(`--token ${'-'.repeat(1990)}`, `${'a'.repeat(1990)}://${':'.repeat(8)}`)
+    for (const text of inputs) {
+      const started = performance.now()
+      expect(() => redactCommandSecrets(text)).not.toThrow()
+      expect(() => describeBackgroundCommand({ command: text })).not.toThrow()
+      expect(performance.now() - started).toBeLessThan(50)
+    }
   })
 
   it('is bounded and never throws', () => {

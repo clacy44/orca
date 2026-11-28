@@ -41,9 +41,19 @@ const SHELL_OPERATOR = /^(?:&&|\|\|?|;|>>?|<|\d?>&?\d?)$/
 const SECRET_NAME = /key|token|secret|pass|pwd|auth|cred|cookie|session|private/i
 const MAX_SECRET_VALUE_LENGTH = 24
 const REDACTED = '…'
-const VALUE = String.raw`"[^"]*"|'[^']*'|[^\s"']*`
-const ENV_ASSIGNMENT = new RegExp(String.raw`(^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=(${VALUE})`, 'g')
-const SECRET_FLAG = /(--(?:token|password|api-key|secret)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi
+const VALUE = String.raw`"[^"]*"|'[^']*'|[^\s"';&|]*`
+const ENV_ASSIGNMENT = new RegExp(String.raw`(^|[\s;&|(:])([A-Za-z_][A-Za-z0-9_]*)=(${VALUE})`, 'g')
+// PowerShell `$env:NAME = 'value'` may put spaces around `=`.
+const PS_ENV_ASSIGNMENT = new RegExp(
+  String.raw`(\$env:)([A-Za-z_][A-Za-z0-9_]*)(\s*=\s*)(${VALUE})`,
+  'gi'
+)
+// Flag names are matched as one bounded token, then tested, so no pattern backtracks across the name.
+const LONG_FLAG = /(--[\w-]+)(=|\s+)("[^"]*"|'[^']*'|\S+)/g
+const SECRET_FLAG_NAME = /token|password|passwd|secret|api[-_]?key|auth|credential/i
+const SECRET_HEADER =
+  /(^|\s)(-H|--header)(\s+)(["']?)(authorization|x-api-key|cookie)(\s*:\s*)[^"'\n]*/gi
+const URL_CREDENTIALS = /(\w+:\/\/)[^\s/@:]+:[^\s/@]+@/g
 
 export type BackgroundCommandDescription = { title: string; context?: string }
 
@@ -81,7 +91,25 @@ export function redactCommandSecrets(text: string): string {
       .replace(ENV_ASSIGNMENT, (match, lead: string, name: string) =>
         SECRET_NAME.test(name) ? `${lead}${name}=${REDACTED}` : match
       )
-      .replace(SECRET_FLAG, `$1${REDACTED}`)
+      .replace(PS_ENV_ASSIGNMENT, (match, lead: string, name: string, equals: string) =>
+        SECRET_NAME.test(name) ? `${lead}${name}${equals}${REDACTED}` : match
+      )
+      .replace(LONG_FLAG, (match, flag: string, joint: string) =>
+        SECRET_FLAG_NAME.test(flag) ? `${flag}${joint}${REDACTED}` : match
+      )
+      .replace(
+        SECRET_HEADER,
+        (
+          _match,
+          lead: string,
+          flag: string,
+          gap: string,
+          quote: string,
+          name: string,
+          colon: string
+        ) => `${lead}${flag}${gap}${quote}${name}${colon}${REDACTED}`
+      )
+      .replace(URL_CREDENTIALS, `$1${REDACTED}@`)
   } catch {
     return ''
   }

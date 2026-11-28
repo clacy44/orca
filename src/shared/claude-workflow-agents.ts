@@ -106,15 +106,18 @@ function buildRunAgents(
   roster: ClaudeSubagentRoster | undefined
 ): AgentWorkflowAgentSnapshot[] {
   deriveWorkflowPhases(workflow, sidecars)
+  const previous = new Map(workflow.agents?.map((agent) => [agent.id, agent.state]))
   return sidecars.map(({ id, meta }) => {
     const row = roster?.get(id)
     if (row !== undefined && row.state !== 'idle') {
       noteClaudeWorkflowAgentSeen(workflow, id)
     }
     // Why: `finished` is a bonus signal, not a requirement — older or newer Claude may not write it.
+    // Why: once done, an agent stays done even if the bounded seen set evicted it; only a live roster row revives it.
     const running =
       meta.finished !== true &&
-      (row?.state === 'working' || workflow.seenAgentIds?.has(id) !== true)
+      (row?.state === 'working' ||
+        (workflow.seenAgentIds?.has(id) !== true && previous.get(id) !== 'done'))
     const phaseIndex = workflow.phases.findIndex((phase) => phase.title === meta.workflowPhase)
     return {
       id,
