@@ -55,6 +55,7 @@ import {
   noteClaudeWorkflowAgentSeen,
   refreshClaudeWorkflowAgents
 } from './claude-workflow-agents'
+import { hasUnlinkedClaudeWorkflow, relinkClaudeWorkflowRuns } from './claude-workflow-relink'
 import {
   addClaudeWorkflowTombstones,
   foldClaudeBackgroundTasksIntoWorkflows,
@@ -2767,6 +2768,10 @@ function normalizeClaudeSubagentLifecycleEvent(
         refreshClaudeWorkflowAgentsForPane(state, paneKey, hookPayload, linkedWorkflowId)
       }
       foldClaudeWorkflowInventory(state, paneKey, hookPayload, false)
+      // Why: a child inventory can add runs after a restart; find their run ids without waiting for a lead event.
+      if (hasUnlinkedClaudeWorkflow(state.claudeWorkflowsByPaneKey.get(paneKey))) {
+        refreshClaudeWorkflowAgentsForPane(state, paneKey, hookPayload)
+      }
       // Why: a blocked child that dies without another tool event would pin its permission/question wait on the pane forever — nothing else references that agent again.
       clearClaudePendingWaitForAgent(state, paneKey, (waitingAgentId) => waitingAgentId === agentId)
     }
@@ -2968,7 +2973,7 @@ function pruneClaudeWorkflows(state: HookListenerState, paneKey: string): void {
   }
 }
 
-/** Rescans run directories for the pane's workflows (all, or just one a linked agent belongs to). */
+/** Relinks restarted runs, then rescans run directories for the pane's workflows (all, or just one a linked agent belongs to). */
 function refreshClaudeWorkflowAgentsForPane(
   state: HookListenerState,
   paneKey: string,
@@ -2981,8 +2986,9 @@ function refreshClaudeWorkflowAgentsForPane(
   }
   const roster = state.claudeSubagentRosterByPaneKey.get(paneKey)
   const now = Date.now()
+  const changed = relinkClaudeWorkflowRuns(workflows, hookPayload['transcript_path'], now)
   for (const workflow of workflows) {
-    if (workflowId === undefined || workflow.id === workflowId) {
+    if (changed || workflowId === undefined || workflow.id === workflowId) {
       refreshClaudeWorkflowAgents(workflow, hookPayload['transcript_path'], roster, now)
     }
   }
@@ -3219,7 +3225,19 @@ function normalizeClaudeEvent(
       ? eventAgentId
       : undefined
   if (eventAgentId && (subagentOriginId || isWaitingInducing)) {
+    // Why: child events are the only traffic while a chair waits on long runs; relink first so the child's sidecar resolves.
+    const awaitsRelink = hasUnlinkedClaudeWorkflow(state.claudeWorkflowsByPaneKey.get(paneKey))
+    const changed =
+      awaitsRelink &&
+      relinkClaudeWorkflowRuns(
+        state.claudeWorkflowsByPaneKey.get(paneKey) ?? [],
+        hookPayload['transcript_path'],
+        Date.now()
+      )
     upsertClaudeChildFromToolEvent(state, paneKey, eventAgentId, hookPayload)
+    if (changed) {
+      refreshClaudeWorkflowAgentsForPane(state, paneKey, hookPayload)
+    }
   }
   if (subagentOriginId) {
     const lead = state.claudeLeadStateByPaneKey.get(paneKey)

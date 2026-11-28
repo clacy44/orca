@@ -63,14 +63,14 @@ describe('buildWorkflowRail', () => {
     ])
   })
 
-  it('reads "Starting" with no ticks while no agent exists yet', () => {
+  it('reads empty with no ticks while no agent exists yet', () => {
     const rail = buildWorkflowRail(
       workflow({ phases: [{ title: 'A' }, { title: 'B' }, { title: 'C' }] }),
       []
     )
-    expect(rail.phaseText).toBe('Starting')
+    expect(rail.phaseText).toBe('')
     expect(rail.ticks).toEqual([])
-    expect(buildWorkflowRail(workflow({ phases: [] }), []).phaseText).toBe('Starting')
+    expect(buildWorkflowRail(workflow({ phases: [] }), []).phaseText).toBe('')
   })
 
   it('draws a failed run unfinished agents in the failed state with the danger tone', () => {

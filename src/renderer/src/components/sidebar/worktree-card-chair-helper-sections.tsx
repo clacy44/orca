@@ -2,6 +2,7 @@ import React, { useCallback } from 'react'
 import { ChevronRight, SquareTerminal } from 'lucide-react'
 import { AgentStateDot } from '@/components/AgentStateDot'
 import { cn } from '@/lib/utils'
+import { helperTypeLine } from './chair-block-helpers'
 import { stopActivationKeyPropagation } from './chair-block-key-handling'
 import type { ChairBackgroundModel, ChairHelperModel } from './chair-block-model'
 import {
@@ -62,6 +63,7 @@ function RunningHelperRow({
   helper: ChairHelperModel
   onActivate: () => void
 }): React.JSX.Element {
+  const typeLine = helperTypeLine(helper)
   return (
     <div
       className={cn(ROW_GRID, 'cursor-pointer items-start rounded-sm worktree-agent-row-hover')}
@@ -78,9 +80,7 @@ function RunningHelperRow({
         <span className="truncate text-foreground/90" title={helper.task}>
           {helper.task}
         </span>
-        {helper.agentType && (
-          <span className="truncate text-[10px] text-muted-foreground">{helper.agentType}</span>
-        )}
+        {typeLine && <span className="truncate text-[10px] text-muted-foreground">{typeLine}</span>}
       </span>
       <span className="text-[10px] tabular-nums text-muted-foreground">{helper.age}</span>
     </div>

@@ -132,26 +132,30 @@ export function ChairWorkflowGroup({
                 </span>
               </span>
               <span className="text-[10px] tabular-nums text-muted-foreground">{run.age}</span>
-              <span className="flex min-w-0 items-center gap-2" data-workflow-rail>
-                {run.rail.ticks.length > 0 && (
-                  <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
-                    {run.rail.ticks.map((tick, index) => (
-                      <span
-                        key={index}
-                        data-tick={tick.state}
-                        className={cn(
-                          'block h-[5px] w-[10px] rounded-[1px]',
-                          TICK_CLASS[tick.state],
-                          tick.gapBefore && 'ml-1.5'
-                        )}
-                      />
-                    ))}
-                  </span>
-                )}
-                <span className={cn('min-w-0 truncate text-[11px]', TONE_CLASS[run.rail.tone])}>
-                  {run.rail.phaseText}
+              {(run.rail.ticks.length > 0 || run.rail.phaseText) && (
+                <span className="flex min-w-0 items-center gap-2" data-workflow-rail>
+                  {run.rail.ticks.length > 0 && (
+                    <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
+                      {run.rail.ticks.map((tick, index) => (
+                        <span
+                          key={index}
+                          data-tick={tick.state}
+                          className={cn(
+                            'block h-[5px] w-[10px] rounded-[1px]',
+                            TICK_CLASS[tick.state],
+                            tick.gapBefore && 'ml-1.5'
+                          )}
+                        />
+                      ))}
+                    </span>
+                  )}
+                  {run.rail.phaseText && (
+                    <span className={cn('min-w-0 truncate text-[11px]', TONE_CLASS[run.rail.tone])}>
+                      {run.rail.phaseText}
+                    </span>
+                  )}
                 </span>
-              </span>
+              )}
             </div>
           ))}
           {group.finished.length > 0 && (

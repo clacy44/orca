@@ -195,6 +195,111 @@ describe('recordClaudeWorkflowToolEvent', () => {
     expect(workflows[2]).toMatchObject({ runId: 'wf_q1w2e3r4', taskId: 't3' })
   })
 
+  it('takes a launch run id back from a workflow that only inferred it', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'a' }), 1)
+    const inferred = workflows[0]
+    Object.assign(inferred, {
+      launched: true,
+      runId: 'wf_abc123def',
+      relinked: true,
+      relinkCheckedAt: 3,
+      agents: [{ id: 'a1', label: 'x', state: 'running' }],
+      agentsScannedAt: 3,
+      agentsFinalScanned: true,
+      seenAgentIds: new Set(['a1']),
+      phases: [{ title: 'Derived' }],
+      phasesDerived: true
+    })
+    record(workflows, event('PreToolUse', 'w2', { name: 'a' }), 4)
+    record(
+      workflows,
+      { ...event('PostToolUse', 'w2'), tool_response: { runId: 'wf_abc123def' } },
+      5
+    )
+    expect(workflows[1]).toMatchObject({ id: 'w2', runId: 'wf_abc123def' })
+    expect(workflows[0]).toMatchObject({ id: 'w1', phases: [] })
+    for (const key of [
+      'runId',
+      'relinked',
+      'agents',
+      'agentsScannedAt',
+      'agentsFinalScanned',
+      'seenAgentIds',
+      'relinkCheckedAt',
+      'phasesDerived'
+    ]) {
+      expect(workflows[0]).not.toHaveProperty(key)
+    }
+  })
+
+  it('replaces a workflow own inferred run with the one a launch response names', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'a' }), 1)
+    Object.assign(workflows[0], {
+      runId: 'wf_old000001',
+      relinked: true,
+      relinkCheckedAt: 3,
+      agents: [{ id: 'a1', label: 'x', state: 'running' }],
+      agentsScannedAt: 3,
+      phases: [{ title: 'Derived' }],
+      phasesDerived: true
+    })
+    record(
+      workflows,
+      { ...event('PostToolUse', 'w1'), tool_response: { runId: 'wf_new000002' } },
+      5
+    )
+    expect(workflows[0]).toMatchObject({ runId: 'wf_new000002', phases: [], launched: true })
+    for (const key of [
+      'relinked',
+      'agents',
+      'agentsScannedAt',
+      'phasesDerived',
+      'relinkCheckedAt'
+    ]) {
+      expect(workflows[0]).not.toHaveProperty(key)
+    }
+  })
+
+  it('keeps the scanned agents when the launch response names the run it already holds', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'a' }), 1)
+    Object.assign(workflows[0], {
+      runId: 'wf_same00001',
+      relinked: true,
+      agents: [{ id: 'a1', label: 'x', state: 'running' }]
+    })
+    record(
+      workflows,
+      { ...event('PostToolUse', 'w1'), tool_response: { runId: 'wf_same00001' } },
+      5
+    )
+    expect(workflows[0]).toMatchObject({ runId: 'wf_same00001', agents: [{ id: 'a1' }] })
+    expect(workflows[0]).not.toHaveProperty('relinked')
+  })
+
+  it('keeps declared phases and a run id that came from a real launch', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'a' }), 1)
+    record(workflows, event('PreToolUse', 'w2', { name: 'a' }), 2)
+    Object.assign(workflows[0], { runId: 'wf_abc123def', phases: [{ title: 'Declared' }] })
+    record(
+      workflows,
+      { ...event('PostToolUse', 'w2'), tool_response: { runId: 'wf_abc123def' } },
+      3
+    )
+    expect(workflows[0]).toMatchObject({ runId: 'wf_abc123def', phases: [{ title: 'Declared' }] })
+    Object.assign(workflows[0], { relinked: true })
+    record(
+      workflows,
+      { ...event('PostToolUse', 'w2'), tool_response: { runId: 'wf_abc123def' } },
+      4
+    )
+    expect(workflows[0]).toMatchObject({ phases: [{ title: 'Declared' }] })
+    expect(workflows[0]).not.toHaveProperty('runId')
+  })
+
   it('ignores malformed or oversized tool responses', () => {
     const workflows: TrackedClaudeWorkflow[] = []
     record(workflows, event('PreToolUse', 'w1', { name: 'a' }), 1)

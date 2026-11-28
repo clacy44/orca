@@ -18,6 +18,14 @@ export type ChairHelperModel = {
 const SUBAGENT_TASK_ID_PREFIX = 'subagent:'
 const SUBAGENT_NAME_FROM_ID = /^a(.+)-[0-9a-f]{4,}$/i
 
+/** The type line under a helper row; undefined when it would add nothing (empty, or the title itself). */
+export function helperTypeLine(helper: ChairHelperModel): string | undefined {
+  const type = helper.agentType.trim()
+  return type === '' || type.toLowerCase() === helper.task.trim().toLowerCase()
+    ? undefined
+    : helper.agentType
+}
+
 export function formatShortAge(ts: number, now: number): string {
   if (ts <= 0) {
     return ''

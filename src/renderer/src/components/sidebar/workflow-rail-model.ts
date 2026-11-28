@@ -62,8 +62,9 @@ function isRunning(agent: WorkflowRailAgent): boolean {
 
 function describeCurrentPhase(workflow: AgentWorkflowSnapshot, groups: PhaseGroup[]): string {
   const group = groups.find((candidate) => candidate.agents.some(isRunning)) ?? groups.at(-1)
+  // Why: the run label already says "Starting"; a second line would repeat it.
   if (!group) {
-    return 'Starting'
+    return ''
   }
   const done = group.agents.filter((agent) => !isRunning(agent)).length
   if (group.phaseIndex === undefined) {

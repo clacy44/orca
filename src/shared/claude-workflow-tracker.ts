@@ -27,6 +27,16 @@ export type TrackedClaudeWorkflow = AgentWorkflowSnapshot & {
   phasesDerived?: true
   /** Agent ids observed live in the roster, so a later absence reads as finished. */
   seenAgentIds?: Set<string>
+  /** `runId` was inferred from the session's workflow scripts (see claude-workflow-relink.ts), not read from a launch. */
+  relinked?: true
+  /** Last time the relink pass looked for this workflow's run, for throttling. */
+  relinkCheckedAt?: number
+  /** The lead transcript was searched once for this workflow's launch line (see claude-workflow-launch-lookup.ts). */
+  launchLookupDone?: true
+  /** Failed reads of the lead transcript so far; the lookup gives up after a few. */
+  launchLookupAttempts?: number
+  /** When the relink pass first saw the result file of this workflow's inferred run. */
+  resultSeenAt?: number
 }
 
 const RESPONSE_SCAN_LIMIT = 8 * 1024
@@ -117,6 +127,35 @@ function readLaunchIds(toolResponse: unknown): { runId?: string; taskId?: string
   }
 }
 
+/** Forgets an inferred run and everything scanned from it, so the workflow reads as unlinked again. */
+export function resetInferredRun(workflow: TrackedClaudeWorkflow): void {
+  delete workflow.runId
+  delete workflow.relinked
+  delete workflow.agents
+  delete workflow.agentsScannedAt
+  delete workflow.agentsFinalScanned
+  delete workflow.seenAgentIds
+  delete workflow.relinkCheckedAt
+  delete workflow.resultSeenAt
+  if (workflow.phasesDerived === true) {
+    workflow.phases = []
+    delete workflow.phasesDerived
+  }
+}
+
+/** A launch response is authoritative: take its run back from a workflow that only inferred it. */
+function releaseRelinkedRun(
+  workflows: TrackedClaudeWorkflow[],
+  owner: TrackedClaudeWorkflow,
+  runId: string
+): void {
+  for (const other of workflows) {
+    if (other !== owner && other.runId === runId && other.relinked === true) {
+      resetInferredRun(other)
+    }
+  }
+}
+
 /** Applies a lead Workflow tool hook to the pane's workflow list in place. */
 export function recordClaudeWorkflowToolEvent(
   workflows: TrackedClaudeWorkflow[],
@@ -143,7 +182,16 @@ export function recordClaudeWorkflowToolEvent(
     if (eventName === 'PostToolUse') {
       // Why: the tool returns at launch while the run continues; only the inventory can finish it.
       existing.launched = true
-      Object.assign(existing, readLaunchIds(hookPayload['tool_response']))
+      const ids = readLaunchIds(hookPayload['tool_response'])
+      if (ids.runId !== undefined) {
+        // Why: a launch response outranks a guess, including this workflow's own guess of another run.
+        if (existing.runId !== undefined && existing.runId !== ids.runId) {
+          resetInferredRun(existing)
+        }
+        delete existing.relinked
+        releaseRelinkedRun(workflows, existing, ids.runId)
+      }
+      Object.assign(existing, ids)
     } else if (eventName === 'PostToolUseFailure') {
       existing.state = 'failed'
       existing.endedAt = now

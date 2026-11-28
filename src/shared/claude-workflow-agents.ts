@@ -10,7 +10,7 @@ import {
   AGENT_STATUS_MAX_WORKFLOW_PHASES,
   type AgentWorkflowAgentSnapshot
 } from './agent-status-workflows'
-import type { ClaudeSubagentRoster } from './claude-subagent-roster'
+import type { ClaudeSubagentRoster, TrackedClaudeSubagent } from './claude-subagent-roster'
 import { claudeWorkflowRunDir, readClaudeSidecarMeta } from './claude-subagent-spawn-details'
 import type { TrackedClaudeWorkflow } from './claude-workflow-tracker'
 
@@ -100,6 +100,30 @@ function deriveWorkflowPhases(workflow: TrackedClaudeWorkflow, sidecars: RunAgen
   }
 }
 
+/** Why: the run directory is the authority on membership; a restart leaves rows unlinked or pointing at a vanished workflow. */
+function claimRosterRow(
+  row: TrackedClaudeSubagent,
+  workflow: TrackedClaudeWorkflow,
+  meta: RunAgentSidecar['meta'],
+  phaseIndex: number
+): void {
+  if (row.workflowId !== workflow.id) {
+    row.workflowId = workflow.id
+    // Why: a phase index from the old run would point at the wrong phase of this one.
+    delete row.phaseIndex
+  }
+  if (meta.description !== undefined && (!row.description || row.descriptionSource === 'spawn')) {
+    row.description = meta.description
+    row.descriptionSource = 'meta'
+  }
+  if (phaseIndex !== -1) {
+    row.phaseIndex = phaseIndex
+  }
+  if (!row.model && meta.model !== undefined) {
+    row.model = meta.model
+  }
+}
+
 function buildRunAgents(
   workflow: TrackedClaudeWorkflow,
   sidecars: RunAgentSidecar[],
@@ -119,6 +143,9 @@ function buildRunAgents(
       (row?.state === 'working' ||
         (workflow.seenAgentIds?.has(id) !== true && previous.get(id) !== 'done'))
     const phaseIndex = workflow.phases.findIndex((phase) => phase.title === meta.workflowPhase)
+    if (row !== undefined) {
+      claimRosterRow(row, workflow, meta, phaseIndex)
+    }
     return {
       id,
       label: meta.description ?? id,

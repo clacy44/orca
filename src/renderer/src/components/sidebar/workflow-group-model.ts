@@ -39,8 +39,17 @@ export type ChairWorkflowGroupModel = {
 
 const MAX_LABELLED_AGENTS = 2
 const FINISHED_RUN_WINDOW_MS = 15 * 60_000
+const STARTING_WINDOW_MS = 60_000
 
-function runLabel(workflow: AgentWorkflowSnapshot, agents: readonly RunAgent[]): string {
+function endedLabel(workflow: AgentWorkflowSnapshot): string {
+  return workflow.state === 'running' ? '' : workflow.state === 'failed' ? 'Failed' : 'Finished'
+}
+
+function runLabel(
+  workflow: AgentWorkflowSnapshot,
+  agents: readonly RunAgent[],
+  now: number
+): string {
   const running = agents.filter((agent) => agent.state === 'running' && agent.label.length > 0)
   if (running.length > 0) {
     const shown = running.slice(0, MAX_LABELLED_AGENTS).map((agent) => agent.label)
@@ -50,7 +59,9 @@ function runLabel(workflow: AgentWorkflowSnapshot, agents: readonly RunAgent[]):
   return (
     agents.findLast((agent) => agent.label.length > 0)?.label ||
     clean(workflow.taskDescription) ||
-    'Starting'
+    endedLabel(workflow) ||
+    // Why: a run that has been up a while is not "starting", even before its agents are listed.
+    (now - workflow.startedAt < STARTING_WINDOW_MS ? 'Starting' : 'Running')
   )
 }
 
@@ -127,7 +138,7 @@ export function buildWorkflowGroups(args: {
       const agents = runAgents(workflow, linked, snapshotsById, now)
       return {
         id: workflow.id,
-        label: runLabel(workflow, agents),
+        label: runLabel(workflow, agents, now),
         age: formatShortAge(workflow.startedAt, now),
         rail: buildWorkflowRail(workflow, agents),
         needsYou: linked.some((row) => {
@@ -141,7 +152,8 @@ export function buildWorkflowGroups(args: {
         id: workflow.id,
         label: runLabel(
           workflow,
-          runAgents(workflow, linkedByWorkflowId.get(workflow.id) ?? [], snapshotsById, now)
+          runAgents(workflow, linkedByWorkflowId.get(workflow.id) ?? [], snapshotsById, now),
+          now
         ),
         age: formatShortAge(workflow.endedAt ?? workflow.startedAt, now),
         failed: workflow.state === 'failed'

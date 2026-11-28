@@ -141,27 +141,28 @@ function readMetaFile(metaPath: string): ClaudeSubagentMeta {
   return readClaudeSidecarMeta(metaPath) ?? {}
 }
 
-/** `<session dir>/subagents/workflows/<runId>` for a lead transcript path; null when either input is unusable. */
-export function claudeWorkflowRunDir(
-  transcriptPath: unknown,
-  runId: string | undefined
-): string | null {
+/** `<session dir>` (the lead transcript path minus `.jsonl`); null when the path is unusable. */
+export function claudeSessionDir(transcriptPath: unknown): string | null {
   if (
-    runId === undefined ||
-    !WORKFLOW_RUN_ID_PATTERN.test(runId) ||
     typeof transcriptPath !== 'string' ||
     !isAbsolute(transcriptPath) ||
     !transcriptPath.endsWith(JSONL_SUFFIX)
   ) {
     return null
   }
-  return join(
-    dirname(transcriptPath),
-    basename(transcriptPath, JSONL_SUFFIX),
-    'subagents',
-    'workflows',
-    runId
-  )
+  return join(dirname(transcriptPath), basename(transcriptPath, JSONL_SUFFIX))
+}
+
+/** `<session dir>/subagents/workflows/<runId>` for a lead transcript path; null when either input is unusable. */
+export function claudeWorkflowRunDir(
+  transcriptPath: unknown,
+  runId: string | undefined
+): string | null {
+  const sessionDir = claudeSessionDir(transcriptPath)
+  if (runId === undefined || !WORKFLOW_RUN_ID_PATTERN.test(runId) || sessionDir === null) {
+    return null
+  }
+  return join(sessionDir, 'subagents', 'workflows', runId)
 }
 
 /** Reads the child's meta.json; never throws, and returns {} on any failure. */
@@ -186,17 +187,10 @@ function readWorkflowAgentDetails(
   agentId: string,
   workflows: readonly TrackedClaudeWorkflow[] | undefined
 ): ClaudeSubagentSpawnDetails | null {
-  const transcript = hookPayload['transcript_path']
-  if (
-    !workflows ||
-    !AGENT_ID_PATTERN.test(agentId) ||
-    typeof transcript !== 'string' ||
-    !isAbsolute(transcript) ||
-    !transcript.endsWith(JSONL_SUFFIX)
-  ) {
+  const sessionDir = claudeSessionDir(hookPayload['transcript_path'])
+  if (!workflows || !AGENT_ID_PATTERN.test(agentId) || sessionDir === null) {
     return null
   }
-  const sessionDir = join(dirname(transcript), basename(transcript, JSONL_SUFFIX))
   let probes = 0
   for (const workflow of workflows) {
     if (workflow.runId === undefined || !WORKFLOW_RUN_ID_PATTERN.test(workflow.runId)) {

@@ -351,6 +351,17 @@ describe('ChairBlock', () => {
     expect(done).toHaveAttribute('data-finished-run', 'done')
   })
 
+  it('draws no rail row for a run whose agents are not listed yet', async () => {
+    const user = userEvent.setup()
+    const chair = makeChair({ subagents: [] })
+    render(<Harness chair={chair} initialOpen={[`chair:${CHAIR_KEY}`]} />)
+    await user.click(screen.getByRole('button', { name: /engine-owner-lines-designs/ }))
+
+    const run = screen.getByText('Starting').closest('[data-workflow-run]') as HTMLElement
+    expect(within(run).getAllByText('Starting')).toHaveLength(1)
+    expect(run.querySelector('[data-workflow-rail]')).toBeNull()
+  })
+
   it('shows a waiting run on the group header while the group is closed', () => {
     const chair = makeChair({
       subagents: [

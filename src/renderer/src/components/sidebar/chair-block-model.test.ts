@@ -492,7 +492,9 @@ describe('buildChairBlockModel workflow groups', () => {
     ).toBe('a, b +1')
     expect(labelOf({ agents: [seat('a', 'done'), seat('z-last', 'done')] })).toBe('z-last')
     expect(labelOf({ agents: [], taskDescription: 'Per-run title' })).toBe('Per-run title')
-    expect(labelOf({})).toBe('Starting')
+    expect(labelOf({})).toBe('Running')
+    expect(labelOf({ startedAt: NOW - 59_000 })).toBe('Starting')
+    expect(labelOf({ startedAt: NOW - MIN })).toBe('Running')
   })
 
   it('draws progress from the run agents grouped by phase', () => {
@@ -510,9 +512,7 @@ describe('buildChairBlockModel workflow groups', () => {
       ['done', true],
       ['running', false]
     ])
-    expect(build({ workflows: [seatsRun('r2')] }).workflowGroups[0].runs[0].rail.phaseText).toBe(
-      'Starting'
-    )
+    expect(build({ workflows: [seatsRun('r2')] }).workflowGroups[0].runs[0].rail.phaseText).toBe('')
   })
 
   it('folds finished runs, most recent first, with failure and age', () => {
@@ -535,6 +535,27 @@ describe('buildChairBlockModel workflow groups', () => {
       ['proof', '7m', true],
       ['docs', '12m', false]
     ])
+  })
+
+  it('labels a finished run with no agents by its outcome, never by the workflow description', () => {
+    const model = build({
+      workflows: [
+        seatsRun('d1', { state: 'done', startedAt: NOW - 4 * MIN, endedAt: NOW - 2 * MIN }),
+        seatsRun('f1', { state: 'failed', startedAt: NOW - 5 * MIN, endedAt: NOW - 2 * MIN }),
+        seatsRun('d2', {
+          state: 'done',
+          startedAt: NOW - 6 * MIN,
+          endedAt: NOW - 3 * MIN,
+          taskDescription: 'Per-run title'
+        })
+      ]
+    })
+    expect(model.workflowGroups[0].finished.map((r) => r.label)).toEqual([
+      'Finished',
+      'Failed',
+      'Per-run title'
+    ])
+    expect(JSON.stringify(model)).not.toContain('Seats of the engine chair')
   })
 
   it('reports workflows running by run in the summary beside helpers', () => {

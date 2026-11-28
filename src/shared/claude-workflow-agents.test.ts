@@ -185,6 +185,70 @@ describe('refreshClaudeWorkflowAgents', () => {
   })
 })
 
+describe('roster rows of a run', () => {
+  it('attaches rows with a missing or stale workflow id and fills their description, keeping their state', () => {
+    sidecar('a1', { description: 'seat-a', workflowPhase: 'Build', model: 'sonnet' })
+    sidecar('a2', { description: 'seat-b' })
+    sidecar('a3', { description: 'seat-c' })
+    const roster: ClaudeSubagentRoster = new Map([
+      ['a1', { state: 'working', startedAt: 1, agentType: 'general-purpose' }],
+      [
+        'a2',
+        {
+          state: 'idle',
+          startedAt: 1,
+          workflowId: 'gone',
+          phaseIndex: 3,
+          description: 'Lead guess',
+          descriptionSource: 'spawn'
+        }
+      ],
+      [
+        'a3',
+        {
+          state: 'working',
+          startedAt: 1,
+          workflowId: 'gone',
+          description: 'Mine',
+          descriptionSource: 'meta',
+          model: 'opus'
+        }
+      ]
+    ])
+    refreshClaudeWorkflowAgents(workflow(), transcriptPath, roster, 1000)
+    expect(roster.get('a1')).toMatchObject({
+      workflowId: 'toolu_w1',
+      description: 'seat-a',
+      descriptionSource: 'meta',
+      phaseIndex: 1,
+      model: 'sonnet',
+      state: 'working',
+      agentType: 'general-purpose'
+    })
+    expect(roster.get('a2')).toMatchObject({
+      workflowId: 'toolu_w1',
+      description: 'seat-b',
+      descriptionSource: 'meta',
+      state: 'idle'
+    })
+    expect(roster.get('a2')).not.toHaveProperty('phaseIndex')
+    expect(roster.get('a3')).toMatchObject({
+      workflowId: 'toolu_w1',
+      description: 'Mine',
+      model: 'opus'
+    })
+  })
+
+  it('leaves rows without a sidecar alone', () => {
+    sidecar('a1', { description: 'seat-a' })
+    const roster: ClaudeSubagentRoster = new Map([
+      ['other', { state: 'working', startedAt: 1, workflowId: 'toolu_w9' }]
+    ])
+    refreshClaudeWorkflowAgents(workflow(), transcriptPath, roster, 1000)
+    expect(roster.get('other')).toEqual({ state: 'working', startedAt: 1, workflowId: 'toolu_w9' })
+  })
+})
+
 describe('markClaudeWorkflowAgentStopped', () => {
   it('marks the agent done in memory and records it as seen', () => {
     const w = workflow({
