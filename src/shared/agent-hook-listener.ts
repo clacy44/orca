@@ -50,8 +50,10 @@ import {
   resolveClaudeSubagentSpawnDetails,
   type ClaudePendingSpawns
 } from './claude-subagent-spawn-details'
+import { noteClaudeWorkflowAgentSeen, refreshClaudeWorkflowAgents } from './claude-workflow-agents'
 import {
   foldClaudeBackgroundTasksIntoWorkflows,
+  pruneFinishedClaudeWorkflows,
   recordClaudeWorkflowToolEvent,
   type TrackedClaudeWorkflow
 } from './claude-workflow-tracker'
@@ -2727,14 +2729,35 @@ function normalizeClaudeSubagentLifecycleEvent(
       if (pendingSpawns.size === 0) {
         state.claudePendingSpawnsByPaneKey.delete(paneKey)
       }
+      const linkedWorkflowId = roster.get(agentId)?.workflowId
+      const linked = state.claudeWorkflowsByPaneKey
+        .get(paneKey)
+        ?.find((workflow) => workflow.id === linkedWorkflowId)
+      if (linked) {
+        noteClaudeWorkflowAgentSeen(linked, agentId)
+        refreshClaudeWorkflowAgentsForPane(state, paneKey, hookPayload, linked.id)
+      }
     } else {
+      let linkedWorkflowId: string | undefined
       if (roster) {
         const tracked = roster.get(agentId)
         const wasWorking = tracked?.state === 'working'
+        linkedWorkflowId = tracked?.workflowId
+        if (wasWorking && linkedWorkflowId !== undefined) {
+          const linked = state.claudeWorkflowsByPaneKey
+            .get(paneKey)
+            ?.find((workflow) => workflow.id === linkedWorkflowId)
+          if (linked) {
+            noteClaudeWorkflowAgentSeen(linked, agentId)
+          }
+        }
         endedRuntimeChildWork = wasWorking && tracked.restoredFromSnapshot !== true
         // Why: one-shot stops are true finishes (row removed); teammate-shaped stops are turn ends on 2.1.21x — the row parks idle and a later SubagentStart revives it.
         stopClaudeSubagent(roster, agentId)
         endedChildWork = wasWorking && roster.get(agentId)?.state !== 'working'
+      }
+      if (linkedWorkflowId !== undefined) {
+        refreshClaudeWorkflowAgentsForPane(state, paneKey, hookPayload, linkedWorkflowId)
       }
       foldClaudeWorkflowInventory(state, paneKey, hookPayload, false)
       // Why: a blocked child that dies without another tool event would pin its permission/question wait on the pane forever — nothing else references that agent again.
@@ -2900,6 +2923,9 @@ function recordClaudeToolDetail(
   isLeadEvent: boolean
 ): void {
   const toolName = hookPayload['tool_name']
+  if (isLeadEvent) {
+    pruneClaudeWorkflows(state, paneKey)
+  }
   if (toolName === 'Agent' || toolName === 'Task') {
     const pending = state.claudePendingSpawnsByPaneKey.get(paneKey) ?? new Map()
     recordClaudeAgentToolSpawn(pending, eventName, hookPayload, Date.now())
@@ -2911,6 +2937,37 @@ function recordClaudeToolDetail(
     recordClaudeWorkflowToolEvent(workflows, eventName, hookPayload, Date.now())
     if (workflows.length > 0) {
       state.claudeWorkflowsByPaneKey.set(paneKey, workflows)
+    }
+  }
+  if (isLeadEvent) {
+    refreshClaudeWorkflowAgentsForPane(state, paneKey, hookPayload)
+  }
+}
+
+/** Removes workflows that finished more than the retention window ago. */
+function pruneClaudeWorkflows(state: HookListenerState, paneKey: string): void {
+  const workflows = state.claudeWorkflowsByPaneKey.get(paneKey)
+  if (workflows && pruneFinishedClaudeWorkflows(workflows, Date.now()) && workflows.length === 0) {
+    state.claudeWorkflowsByPaneKey.delete(paneKey)
+  }
+}
+
+/** Rescans run directories for the pane's workflows (all, or just one a linked agent belongs to). */
+function refreshClaudeWorkflowAgentsForPane(
+  state: HookListenerState,
+  paneKey: string,
+  hookPayload: Record<string, unknown>,
+  workflowId?: string
+): void {
+  const workflows = state.claudeWorkflowsByPaneKey.get(paneKey)
+  if (!workflows) {
+    return
+  }
+  const roster = state.claudeSubagentRosterByPaneKey.get(paneKey)
+  const now = Date.now()
+  for (const workflow of workflows) {
+    if (workflowId === undefined || workflow.id === workflowId) {
+      refreshClaudeWorkflowAgents(workflow, hookPayload['transcript_path'], roster, now)
     }
   }
 }

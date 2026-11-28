@@ -25,8 +25,14 @@ describe('readClaudeBackgroundCommands', () => {
         ]
       })
     ).toEqual([
-      { id: 'b8rs2wmxg', kind: 'shell', label: 'Sleep for 15 seconds' },
-      { id: 'm1', kind: 'monitor', label: 'tail -f log' }
+      {
+        id: 'b8rs2wmxg',
+        kind: 'shell',
+        label: 'Sleep for 15 seconds',
+        command: 'sleep 15',
+        description: 'Sleep for 15 seconds'
+      },
+      { id: 'm1', kind: 'monitor', label: 'tail -f log', command: 'tail -f log' }
     ])
   })
 
@@ -58,8 +64,8 @@ describe('readClaudeBackgroundCommands', () => {
         ]
       })
     ).toEqual([
-      { id: 'm1', kind: 'monitor', label: 'watch' },
-      { id: 'x1', kind: 'future-kind', label: 'novel' }
+      { id: 'm1', kind: 'monitor', label: 'watch', description: 'watch' },
+      { id: 'x1', kind: 'future-kind', label: 'novel', description: 'novel' }
     ])
   })
 

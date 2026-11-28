@@ -19,6 +19,12 @@ export type TrackedClaudeWorkflow = AgentWorkflowSnapshot & {
   entryId?: string
   /** The Workflow tool call returned (PostToolUse); distinguishes a real launch from a ghost. */
   launched?: true
+  /** Last run-directory scan time, for throttling (see claude-workflow-agents.ts). */
+  agentsScannedAt?: number
+  /** The one rescan after the workflow finished has happened. */
+  agentsFinalScanned?: true
+  /** Agent ids observed live in the roster, so a later absence reads as finished. */
+  seenAgentIds?: Set<string>
 }
 
 const RESPONSE_SCAN_LIMIT = 8 * 1024
@@ -143,6 +149,28 @@ export function recordClaudeWorkflowToolEvent(
   }
 }
 
+export const CLAUDE_FINISHED_WORKFLOW_TTL_MS = 15 * 60 * 1000
+
+/** Drops done/failed workflows finished longer ago than the retention window; true when any left. */
+export function pruneFinishedClaudeWorkflows(
+  workflows: TrackedClaudeWorkflow[],
+  now: number
+): boolean {
+  let pruned = false
+  for (let index = workflows.length - 1; index >= 0; index--) {
+    const workflow = workflows[index]
+    if (workflow.state === 'running') {
+      continue
+    }
+    workflow.endedAt ??= now
+    if (now - workflow.endedAt > CLAUDE_FINISHED_WORKFLOW_TTL_MS) {
+      workflows.splice(index, 1)
+      pruned = true
+    }
+  }
+  return pruned
+}
+
 function workflowStateForStatus(status: unknown): AgentWorkflowSnapshot['state'] {
   const normalized = typeof status === 'string' ? status.trim().toLowerCase() : ''
   return DONE_STATUSES.has(normalized)
@@ -203,6 +231,13 @@ export function foldClaudeBackgroundTasksIntoWorkflows(
           ))
     if (matched) {
       matched.entryId = entryId
+      // Why: parallel runs of one saved workflow only differ by the per-run title, when there is one.
+      const taskDescription = nonEmptyString(task.description)?.trim().slice(0, 400)
+      if (taskDescription !== undefined && taskDescription !== matched.description?.trim()) {
+        matched.taskDescription = taskDescription
+      } else {
+        delete matched.taskDescription
+      }
       finishWorkflow(matched, state, now)
       continue
     }

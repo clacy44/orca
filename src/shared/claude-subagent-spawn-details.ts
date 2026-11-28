@@ -35,6 +35,8 @@ export type ClaudeSubagentMeta = {
   model?: string
   /** Phase title of a workflow agent. */
   workflowPhase?: string
+  /** Claude writes `finished: true` into a workflow agent's sidecar on completion. */
+  finished?: true
 }
 
 export type ClaudeSubagentSpawnDetails = {
@@ -108,14 +110,15 @@ function resolveMetaPath(hookPayload: Record<string, unknown>, agentId: string):
   )
 }
 
-function readMetaFile(metaPath: string): ClaudeSubagentMeta {
+/** Reads one sidecar; null when it is oversized or not a JSON object. Throws on fs/JSON errors — callers catch. */
+export function readClaudeSidecarMeta(metaPath: string): ClaudeSubagentMeta | null {
   const stat = statSync(metaPath)
   if (!stat.isFile() || stat.size > META_MAX_BYTES) {
-    return {}
+    return null
   }
   const parsed: unknown = JSON.parse(readFileSync(metaPath, 'utf8'))
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-    return {}
+    return null
   }
   const record = parsed as Record<string, unknown>
   const description = normalizeOptionalField(record.description, AGENT_STATUS_TOOL_INPUT_MAX_LENGTH)
@@ -129,8 +132,36 @@ function readMetaFile(metaPath: string): ClaudeSubagentMeta {
     ...(description !== undefined ? { description } : {}),
     ...(toolUseId !== undefined ? { toolUseId } : {}),
     ...(model !== undefined ? { model } : {}),
-    ...(workflowPhase !== undefined ? { workflowPhase } : {})
+    ...(workflowPhase !== undefined ? { workflowPhase } : {}),
+    ...(record.finished === true ? { finished: true as const } : {})
   }
+}
+
+function readMetaFile(metaPath: string): ClaudeSubagentMeta {
+  return readClaudeSidecarMeta(metaPath) ?? {}
+}
+
+/** `<session dir>/subagents/workflows/<runId>` for a lead transcript path; null when either input is unusable. */
+export function claudeWorkflowRunDir(
+  transcriptPath: unknown,
+  runId: string | undefined
+): string | null {
+  if (
+    runId === undefined ||
+    !WORKFLOW_RUN_ID_PATTERN.test(runId) ||
+    typeof transcriptPath !== 'string' ||
+    !isAbsolute(transcriptPath) ||
+    !transcriptPath.endsWith(JSONL_SUFFIX)
+  ) {
+    return null
+  }
+  return join(
+    dirname(transcriptPath),
+    basename(transcriptPath, JSONL_SUFFIX),
+    'subagents',
+    'workflows',
+    runId
+  )
 }
 
 /** Reads the child's meta.json; never throws, and returns {} on any failure. */

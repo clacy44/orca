@@ -97,8 +97,19 @@ export function readClaudeBackgroundAgentTasks(hookPayload: Record<string, unkno
   return { present: true, tasks, truncated, hasRunningNonAgentTask }
 }
 
+function readTrimmedString(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined
+}
+
 /** A running non-agent background task (shell, monitor, ...) from `background_tasks`. */
-export type ClaudeBackgroundCommand = { id: string; kind: string; label: string }
+export type ClaudeBackgroundCommand = {
+  id: string
+  kind: string
+  label: string
+  /** Raw command line and task description, kept apart so a UI can summarize the command. */
+  command?: string
+  description?: string
+}
 
 /** Running non-agent entries of `background_tasks`; undefined when the field is absent/malformed so callers keep what they tracked. */
 export function readClaudeBackgroundCommands(
@@ -119,9 +130,9 @@ export function readClaudeBackgroundCommands(
     const obj = item as Record<string, unknown>
     const kind = typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : ''
     const status = typeof obj.status === 'string' ? obj.status.trim().toLowerCase() : ''
-    const label = [obj.description, obj.command].find(
-      (value): value is string => typeof value === 'string' && value.trim().length > 0
-    )
+    const description = readTrimmedString(obj.description)
+    const command = readTrimmedString(obj.command)
+    const label = description ?? command
     if (
       kind.length === 0 ||
       kind === 'subagent' ||
@@ -134,7 +145,13 @@ export function readClaudeBackgroundCommands(
     ) {
       continue
     }
-    commands.push({ id: obj.id.trim(), kind, label })
+    commands.push({
+      id: obj.id.trim(),
+      kind,
+      label,
+      ...(command !== undefined ? { command } : {}),
+      ...(description !== undefined ? { description } : {})
+    })
   }
   return commands
 }

@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   clearPaneCacheState,
   createHookListenerState,
@@ -40,6 +40,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -456,6 +457,126 @@ describe('Claude workflow agents', () => {
   })
 })
 
+describe('workflow run agents and retention', () => {
+  const runDir = () => join(root, 'proj', 'sess-1', 'subagents', 'workflows', RUN_ID)
+  const T0 = 1_700_000_000_000
+  function sidecar(agentId: string, body: Record<string, unknown>): void {
+    mkdirSync(runDir(), { recursive: true })
+    writeFileSync(join(runDir(), `agent-${agentId}.meta.json`), JSON.stringify(body))
+  }
+  function launch(state: HookListenerState): void {
+    claudeEvent(state, PANE, { hook_event_name: 'UserPromptSubmit', prompt: 'go' })
+    claudeEvent(state, PANE, {
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Workflow',
+      tool_use_id: 'toolu_w1',
+      tool_input: { script: SCRIPT }
+    })
+    claudeEvent(state, PANE, {
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Workflow',
+      tool_use_id: 'toolu_w1',
+      tool_response: { runId: RUN_ID, taskId: 'task_9' }
+    })
+  }
+  const leadTool = (state: HookListenerState) =>
+    claudeEvent(state, PANE, {
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Read',
+      tool_use_id: 'toolu_r',
+      transcript_path: transcriptPath
+    })
+
+  it('lists the run agents on lead events and throttles to one scan per five seconds', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    const state = createHookListenerState()
+    launch(state)
+    sidecar('a1', { description: 'design-a', workflowPhase: 'Plan', finished: true })
+    sidecar('a2', { description: 'design-b', workflowPhase: 'Build', model: 'sonnet' })
+    expect(leadTool(state)?.workflows?.[0].agents).toEqual([
+      { id: 'a1', label: 'design-a', phaseIndex: 0, state: 'done' },
+      { id: 'a2', label: 'design-b', phaseIndex: 1, model: 'sonnet', state: 'running' }
+    ])
+    sidecar('a3', { description: 'design-c' })
+    vi.setSystemTime(T0 + 1000)
+    expect(leadTool(state)?.workflows?.[0].agents).toHaveLength(2)
+    vi.setSystemTime(T0 + 5000)
+    expect(leadTool(state)?.workflows?.[0].agents).toHaveLength(3)
+  })
+
+  it('rescans on a linked agent SubagentStart/SubagentStop and marks the stopped agent done', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    const state = createHookListenerState()
+    launch(state)
+    sidecar('a1', { description: 'design-a', workflowPhase: 'Build' })
+    const started = startChild(state, 'a1', 'general-purpose')
+    expect(started?.workflows?.[0].agents).toEqual([
+      { id: 'a1', label: 'design-a', phaseIndex: 1, state: 'running' }
+    ])
+    vi.setSystemTime(T0 + 6000)
+    const stopped = claudeEvent(state, PANE, {
+      hook_event_name: 'SubagentStop',
+      agent_id: 'a1',
+      transcript_path: transcriptPath
+    })
+    expect(stopped?.workflows?.[0].agents).toEqual([
+      { id: 'a1', label: 'design-a', phaseIndex: 1, state: 'done' }
+    ])
+  })
+
+  it('does not scan for child events of unlinked agents', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    const state = createHookListenerState()
+    launch(state)
+    sidecar('late', { description: 'late' })
+    const started = startChild(state, 'other', 'general-purpose')
+    expect(started?.workflows?.[0].agents).toBeUndefined()
+  })
+
+  it('rescans once more after the workflow finishes and marks every agent done', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    const state = createHookListenerState()
+    launch(state)
+    sidecar('a1', { description: 'design-a' })
+    leadTool(state)
+    vi.setSystemTime(T0 + 1000)
+    const done = claudeEvent(state, PANE, {
+      hook_event_name: 'Stop',
+      transcript_path: transcriptPath,
+      background_tasks: [
+        { id: 'task_9', type: 'workflow', status: 'completed', name: 'release-train' }
+      ]
+    })
+    expect(done?.workflows?.[0]).toMatchObject({
+      state: 'done',
+      agents: [{ id: 'a1', state: 'done' }]
+    })
+  })
+
+  it('prunes workflows fifteen minutes after they finish, on the next lead event', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    const state = createHookListenerState()
+    launch(state)
+    const finished = claudeEvent(state, PANE, {
+      hook_event_name: 'Stop',
+      background_tasks: [
+        { id: 'task_9', type: 'workflow', status: 'completed', name: 'release-train' }
+      ]
+    })
+    expect(finished?.workflows?.[0]).toMatchObject({ state: 'done', endedAt: T0 })
+    vi.setSystemTime(T0 + 14 * 60 * 1000)
+    expect(leadTool(state)?.workflows).toHaveLength(1)
+    vi.setSystemTime(T0 + 15 * 60 * 1000 + 1)
+    expect(leadTool(state)?.workflows).toBeUndefined()
+    expect(state.claudeWorkflowsByPaneKey.has(PANE)).toBe(false)
+  })
+})
+
 describe('restored subagent snapshots', () => {
   it('seeds model, workflow link, and phase back into the roster', () => {
     const state = createHookListenerState()
@@ -498,6 +619,8 @@ describe('Claude background commands', () => {
         id: 'b8rs2wmxg',
         kind: 'shell',
         label: 'Sleep for 15 seconds',
+        description: 'Sleep for 15 seconds',
+        command: 'sleep 15',
         startedAt: expect.any(Number)
       }
     ])

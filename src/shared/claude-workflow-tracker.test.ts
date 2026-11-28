@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CLAUDE_FINISHED_WORKFLOW_TTL_MS,
   foldClaudeBackgroundTasksIntoWorkflows,
+  pruneFinishedClaudeWorkflows,
   parseWorkflowScriptMeta,
   recordClaudeWorkflowToolEvent,
   type TrackedClaudeWorkflow
@@ -359,5 +361,86 @@ describe('foldClaudeBackgroundTasksIntoWorkflows', () => {
     const workflows: TrackedClaudeWorkflow[] = []
     fold(workflows, [entry({ type: 'shell' }), entry({ id: 7 }), null, 'x', entry({ type: 7 })])
     expect(workflows).toEqual([])
+  })
+})
+
+describe('workflow task descriptions', () => {
+  const entry = (over: Record<string, unknown> = {}) => ({
+    id: 'task_9',
+    type: 'workflow',
+    status: 'running',
+    name: 'ship',
+    ...over
+  })
+  const launched = (script?: string): TrackedClaudeWorkflow[] => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', script ? { script } : { name: 'ship' }), 1)
+    record(workflows, { ...event('PostToolUse', 'w1'), tool_response: { taskId: 'task_9' } }, 2)
+    return workflows
+  }
+
+  it('keeps a per-run title that differs from the script description', () => {
+    const workflows = launched(
+      "export const meta = { name: 'ship', description: 'Ship the release' }"
+    )
+    foldClaudeBackgroundTasksIntoWorkflows(workflows, [entry({ description: 'Run 7: hotfix' })], 10)
+    expect(workflows[0].taskDescription).toBe('Run 7: hotfix')
+    foldClaudeBackgroundTasksIntoWorkflows(
+      workflows,
+      [entry({ description: ' Ship the release ' })],
+      11
+    )
+    expect(workflows[0]).not.toHaveProperty('taskDescription')
+  })
+
+  it('keeps the entry description when the script carried none', () => {
+    const workflows = launched()
+    foldClaudeBackgroundTasksIntoWorkflows(workflows, [entry({ description: 'Run 3' })], 10)
+    expect(workflows[0].taskDescription).toBe('Run 3')
+    foldClaudeBackgroundTasksIntoWorkflows(workflows, [entry({ description: undefined })], 11)
+    expect(workflows[0]).not.toHaveProperty('taskDescription')
+  })
+})
+
+describe('pruneFinishedClaudeWorkflows', () => {
+  const finished = (id: string, state: 'done' | 'failed', endedAt: number | undefined) =>
+    ({ id, name: id, phases: [], state, startedAt: 0, endedAt }) as TrackedClaudeWorkflow
+
+  it('removes done and failed workflows older than the retention window', () => {
+    const now = 10_000_000
+    const workflows: TrackedClaudeWorkflow[] = [
+      finished('old-done', 'done', now - CLAUDE_FINISHED_WORKFLOW_TTL_MS - 1),
+      finished('old-failed', 'failed', now - CLAUDE_FINISHED_WORKFLOW_TTL_MS - 1),
+      finished('edge', 'done', now - CLAUDE_FINISHED_WORKFLOW_TTL_MS),
+      finished('recent', 'done', now - 1000),
+      { id: 'running', name: 'r', phases: [], state: 'running', startedAt: 0 }
+    ]
+    expect(pruneFinishedClaudeWorkflows(workflows, now)).toBe(true)
+    expect(workflows.map((w) => w.id)).toEqual(['edge', 'recent', 'running'])
+    expect(pruneFinishedClaudeWorkflows(workflows, now)).toBe(false)
+  })
+
+  it('starts the clock for a finished workflow that has no endedAt', () => {
+    const workflows = [finished('x', 'done', undefined)]
+    pruneFinishedClaudeWorkflows(workflows, 100)
+    expect(workflows[0].endedAt).toBe(100)
+    pruneFinishedClaudeWorkflows(workflows, 100 + CLAUDE_FINISHED_WORKFLOW_TTL_MS + 1)
+    expect(workflows).toEqual([])
+  })
+
+  it('sets endedAt when a workflow turns done or failed', () => {
+    const workflows: TrackedClaudeWorkflow[] = []
+    record(workflows, event('PreToolUse', 'w1', { name: 'a' }), 1)
+    record(workflows, event('PreToolUse', 'w2', { name: 'b' }), 1)
+    record(workflows, event('PostToolUseFailure', 'w2'), 7)
+    foldClaudeBackgroundTasksIntoWorkflows(
+      workflows,
+      [{ id: 'e1', type: 'workflow', name: 'a', status: 'completed' }],
+      9
+    )
+    expect(workflows.map((w) => [w.state, w.endedAt])).toEqual([
+      ['done', 9],
+      ['failed', 7]
+    ])
   })
 })

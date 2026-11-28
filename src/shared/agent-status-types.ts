@@ -30,6 +30,7 @@ export {
 export { AGENT_STATUS_MAX_SUBAGENTS, agentSubagentsEqual } from './agent-status-subagents'
 export type {
   AgentBackgroundCommandSnapshot,
+  AgentWorkflowAgentSnapshot,
   AgentWorkflowSnapshot
 } from './agent-status-workflows'
 

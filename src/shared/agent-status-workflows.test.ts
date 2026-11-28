@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   AGENT_STATUS_MAX_BACKGROUND_COMMANDS,
+  AGENT_STATUS_MAX_WORKFLOW_AGENTS,
   AGENT_STATUS_MAX_WORKFLOWS,
   AGENT_STATUS_MAX_WORKFLOW_PHASES,
   agentBackgroundCommandsEqual,
@@ -139,5 +140,105 @@ describe('equality helpers', () => {
     expect(agentBackgroundCommandsEqual([a], [{ ...a, label: 'y' }])).toBe(false)
     expect(agentBackgroundCommandsEqual([a], [{ ...a, kind: 'monitor' }])).toBe(false)
     expect(agentBackgroundCommandsEqual([a], [{ ...a, startedAt: 2 }])).toBe(false)
+  })
+})
+
+describe('workflow agents and task descriptions', () => {
+  const base = {
+    id: 'toolu_1',
+    name: 'engine-chair-seats',
+    phases: [{ title: 'Plan' }],
+    state: 'running',
+    startedAt: 1
+  }
+
+  it('keeps well-formed agents and a task description', () => {
+    const agents = [
+      { id: 'a1', label: 'design-a', phaseIndex: 0, model: 'sonnet', state: 'running' },
+      { id: 'a2', label: 'design-b', state: 'done' }
+    ]
+    expect(normalizeWorkflowsField([{ ...base, agents, taskDescription: 'Run 7' }])).toEqual([
+      { ...base, agents, taskDescription: 'Run 7' }
+    ])
+  })
+
+  it('drops malformed agents, caps the list, and clamps fields', () => {
+    const many = Array.from({ length: AGENT_STATUS_MAX_WORKFLOW_AGENTS + 5 }, (_, i) => ({
+      id: `a${i}`,
+      label: 'x'.repeat(200),
+      state: 'running'
+    }))
+    const result = normalizeWorkflowsField([
+      {
+        ...base,
+        agents: [
+          null,
+          { id: '', label: 'x', state: 'running' },
+          { id: 'a', label: '  ', state: 'running' },
+          { id: 'a', label: 'x', state: 'paused' },
+          { id: 'ok', label: 'x', phaseIndex: -1, state: 'done' },
+          { id: 'ok2', label: 'x', phaseIndex: 99, state: 'done' },
+          { id: 'ok3', label: 'x', phaseIndex: 1.5, state: 'done' }
+        ],
+        taskDescription: 't'.repeat(400)
+      }
+    ])
+    expect(result?.[0].agents?.map((a) => a.id)).toEqual(['ok', 'ok2', 'ok3'])
+    for (const agent of result?.[0].agents ?? []) {
+      expect(agent).not.toHaveProperty('phaseIndex')
+    }
+    expect(result?.[0].taskDescription).toHaveLength(160)
+    const capped = normalizeWorkflowsField([{ ...base, agents: many }])
+    expect(capped?.[0].agents).toHaveLength(AGENT_STATUS_MAX_WORKFLOW_AGENTS)
+    expect(capped?.[0].agents?.[0].label).toHaveLength(80)
+    expect(normalizeWorkflowsField([{ ...base, agents: [] }])?.[0]).not.toHaveProperty('agents')
+    expect(normalizeWorkflowsField([{ ...base, agents: 'x' }])?.[0]).not.toHaveProperty('agents')
+  })
+
+  it('compares agents and task descriptions in workflow equality', () => {
+    const w = (over: object) => [{ ...base, state: 'running' as const, ...over }]
+    const agent = { id: 'a1', label: 'x', state: 'running' as const }
+    expect(agentWorkflowsEqual(w({ agents: [agent] }), w({ agents: [{ ...agent }] }))).toBe(true)
+    expect(agentWorkflowsEqual(w({ agents: [agent] }), w({}))).toBe(false)
+    expect(
+      agentWorkflowsEqual(w({ agents: [agent] }), w({ agents: [{ ...agent, state: 'done' }] }))
+    ).toBe(false)
+    expect(
+      agentWorkflowsEqual(w({ agents: [agent] }), w({ agents: [{ ...agent, label: 'y' }] }))
+    ).toBe(false)
+    expect(
+      agentWorkflowsEqual(w({ agents: [agent] }), w({ agents: [{ ...agent, phaseIndex: 1 }] }))
+    ).toBe(false)
+    expect(
+      agentWorkflowsEqual(w({ agents: [agent] }), w({ agents: [{ ...agent, model: 'm' }] }))
+    ).toBe(false)
+    expect(agentWorkflowsEqual(w({ taskDescription: 'a' }), w({ taskDescription: 'b' }))).toBe(
+      false
+    )
+  })
+
+  it('keeps background command and description separately and compares them', () => {
+    const cmd = {
+      id: 'b1',
+      label: 'Sleep',
+      kind: 'shell',
+      startedAt: 1,
+      command: 'sleep 15',
+      description: 'Sleep'
+    }
+    expect(normalizeBackgroundCommandsField([cmd])).toEqual([cmd])
+    const long = normalizeBackgroundCommandsField([
+      { ...cmd, command: 'c'.repeat(900), description: 'd'.repeat(900) }
+    ])
+    expect(long?.[0].command).toHaveLength(400)
+    expect(long?.[0].description).toHaveLength(200)
+    const bare = normalizeBackgroundCommandsField([
+      { id: 'b1', label: 'x', kind: 'shell', startedAt: 1 }
+    ])
+    expect(bare?.[0]).not.toHaveProperty('command')
+    expect(bare?.[0]).not.toHaveProperty('description')
+    expect(agentBackgroundCommandsEqual([cmd], [{ ...cmd }])).toBe(true)
+    expect(agentBackgroundCommandsEqual([cmd], [{ ...cmd, command: 'x' }])).toBe(false)
+    expect(agentBackgroundCommandsEqual([cmd], [{ ...cmd, description: 'x' }])).toBe(false)
   })
 })
