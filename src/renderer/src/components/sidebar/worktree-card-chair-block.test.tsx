@@ -93,10 +93,26 @@ function makeChair(
         phases: [{ title: 'Design' }],
         state: 'running',
         startedAt: NOW - 39_000
+      },
+      {
+        id: 'wf-2',
+        name: 'engine-owner-lines-designs',
+        description: 'Designs for the owner lines',
+        phases: [{ title: 'Design' }],
+        state: 'done',
+        startedAt: NOW - 9 * MIN,
+        endedAt: NOW - 3 * MIN,
+        agents: [{ id: 'old-seat', label: 'owner-lines-census', state: 'done' }]
       }
     ],
     backgroundCommands: [
-      { id: 'bg-1', label: 'gradle test on LuckyCommons', kind: 'shell', startedAt: NOW - 3 * MIN }
+      {
+        id: 'bg-1',
+        label: 'gradle test on LuckyCommons',
+        kind: 'shell',
+        startedAt: NOW - 3 * MIN,
+        command: 'cd skyblock-core && gradle test'
+      }
     ],
     ...entryOverrides
   }
@@ -195,7 +211,9 @@ describe('ChairBlock', () => {
     expect(screen.getByText('payload')).toBeInTheDocument()
     expect(screen.getByText('Running Bash: grep -rn foo')).toBeInTheDocument()
     expect(
-      screen.getByText('1 workflow, 1 helper running, 1 finished, 1 background command')
+      screen.getByText(
+        '1 workflow running, 1 helper running, 1 finished, 1 background command, 1 workflow finished'
+      )
     ).toBeInTheDocument()
     expect(screen.queryByText('engine-owner-lines-designs')).not.toBeInTheDocument()
   })
@@ -214,12 +232,16 @@ describe('ChairBlock', () => {
       'true'
     )
     // The summary toggle is gone once the chair is open.
-    expect(screen.queryByText(/1 workflow, 1 helper running/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/1 workflow running, 1 helper running/)).not.toBeInTheDocument()
 
     const workflowToggle = screen.getByRole('button', { name: /engine-owner-lines-designs/ })
+    expect(workflowToggle).toHaveAttribute('aria-expanded', 'false')
+    await user.click(workflowToggle)
+    expect(workflowToggle).toHaveAttribute('aria-expanded', 'true')
+    const runsToggle = screen.getByRole('button', { name: '1 finished in the last 15 minutes' })
     const finishedToggle = screen.getByRole('button', { name: '1 finished' })
     const backgroundToggle = screen.getByRole('button', { name: '1 background command' })
-    for (const toggle of [workflowToggle, finishedToggle, backgroundToggle]) {
+    for (const toggle of [runsToggle, finishedToggle, backgroundToggle]) {
       expect(toggle).toHaveAttribute('aria-expanded', 'false')
       await user.click(toggle)
       expect(toggle).toHaveAttribute('aria-expanded', 'true')
@@ -232,7 +254,7 @@ describe('ChairBlock', () => {
     const user = userEvent.setup()
     render(<Harness chair={makeChair()} />)
 
-    const summary = screen.getByRole('button', { name: /1 workflow, 1 helper running/ })
+    const summary = screen.getByRole('button', { name: /1 workflow running, 1 helper running/ })
     expect(summary).toHaveAttribute('aria-expanded', 'false')
     await user.click(summary)
     expect(screen.getByRole('button', { name: 'Collapse payload' })).toHaveAttribute(
@@ -307,19 +329,43 @@ describe('ChairBlock', () => {
     expect(screen.queryByRole('button', { name: 'Dismiss agent' })).not.toBeInTheDocument()
   })
 
-  it('shows the workflow rail and, once expanded, its description and agents', async () => {
+  it('groups runs under one header, never shows the workflow description, and folds finished runs', async () => {
     const user = userEvent.setup()
     render(<Harness chair={makeChair()} initialOpen={[`chair:${CHAIR_KEY}`]} />)
 
-    expect(screen.getByText('Design 0/1')).toBeInTheDocument()
-    expect(screen.queryByText('design-int64-a')).not.toBeInTheDocument()
+    const header = screen.getByRole('button', { name: /engine-owner-lines-designs/ })
+    expect(header).toHaveTextContent('1 running, 1 done')
+    expect(screen.queryByText('Design 0 of 1 done')).not.toBeInTheDocument()
 
-    await user.click(screen.getByRole('button', { name: /engine-owner-lines-designs/ }))
+    await user.click(header)
 
-    expect(screen.getByText('Designs for the owner lines')).toBeInTheDocument()
-    const agent = screen.getByText('design-int64-a').closest('[data-workflow-agent]')
-    expect(agent).not.toBeNull()
-    expect(within(agent as HTMLElement).getByText('Opus')).toBeInTheDocument()
+    expect(document.body.innerHTML).not.toContain('Designs for the owner lines')
+    // The roster-linked agent labels the run and draws its rail.
+    const run = screen.getByText('design-int64-a').closest('[data-workflow-run]')
+    expect(run).not.toBeNull()
+    expect(within(run as HTMLElement).getByText('Design 0 of 1 done')).toBeInTheDocument()
+    expect(screen.queryByText('owner-lines-census')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '1 finished in the last 15 minutes' }))
+    const done = screen.getByText('owner-lines-census').closest('[data-finished-run]')
+    expect(done).toHaveAttribute('data-finished-run', 'done')
+  })
+
+  it('focuses the chair pane when a run row is clicked', async () => {
+    const user = userEvent.setup()
+    const onActivateAgent = vi.fn()
+    const chair = makeChair()
+    render(
+      <Harness
+        chair={chair}
+        onActivateAgent={onActivateAgent}
+        initialOpen={[`chair:${CHAIR_KEY}`, `wfg:${CHAIR_KEY}:engine-owner-lines-designs`]}
+      />
+    )
+
+    await user.click(screen.getByText('design-int64-a'))
+
+    expect(onActivateAgent).toHaveBeenCalledWith(chair)
   })
 
   it('lists running helpers task first and puts the agent type in the finished title', async () => {
@@ -343,9 +389,11 @@ describe('ChairBlock', () => {
     const user = userEvent.setup()
     render(<Harness chair={makeChair()} initialOpen={[`chair:${CHAIR_KEY}`]} />)
 
-    expect(screen.queryByText('gradle test on LuckyCommons')).not.toBeInTheDocument()
+    expect(screen.queryByText('gradle test')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '1 background command' }))
-    expect(screen.getByText('gradle test on LuckyCommons')).toBeInTheDocument()
+    const row = screen.getByText('gradle test').closest('[data-background-command]')
+    expect(row).toHaveAttribute('title', 'cd skyblock-core && gradle test')
+    expect(row).toHaveTextContent('skyblock-core')
   })
 
   it('focuses the chair pane when a helper row is clicked', async () => {
@@ -437,12 +485,12 @@ describe('ChairBlock', () => {
   it('renders no attention span when nothing waits on the user', () => {
     render(<Harness chair={makeChair()} />)
 
-    const summary = screen.getByRole('button', { name: /1 workflow, 1 helper running/ })
+    const summary = screen.getByRole('button', { name: /1 workflow running, 1 helper running/ })
     expect(summary.querySelector('[data-chair-summary-attention]')).toBeNull()
     expect(summary.querySelector('.text-agent-question-text')).toBeNull()
   })
 
-  it('draws a blocked helper and a waiting workflow agent with their own dots, not the working one', async () => {
+  it('draws a blocked helper with its own dot and flags a run whose agent waits on the user', async () => {
     const user = userEvent.setup()
     const chair = makeChair({
       subagents: [
@@ -468,9 +516,8 @@ describe('ChairBlock', () => {
     expect(within(waiting as HTMLElement).getByLabelText('Waiting for input')).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /engine-owner-lines-designs/ }))
-    const agent = screen.getByText('wf-agent').closest('[data-workflow-agent]')
-    expect(within(agent as HTMLElement).getByLabelText('Waiting for input')).toBeInTheDocument()
-    expect(within(agent as HTMLElement).queryByLabelText('Working')).not.toBeInTheDocument()
+    const run = screen.getByText('wf-agent').closest('[data-workflow-run]')
+    expect(within(run as HTMLElement).getByLabelText('Waiting for input')).toBeInTheDocument()
   })
 
   it('shows an attention now line for a chair waiting on the user', () => {

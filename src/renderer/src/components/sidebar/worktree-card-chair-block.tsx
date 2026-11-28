@@ -9,7 +9,7 @@ import CacheTimer, { usePromptCacheCountdownForPane } from './CacheTimer'
 import { stopActivationKeyPropagation } from './chair-block-key-handling'
 import { buildChairBlockModel } from './chair-block-model'
 import { ChairHelperSections } from './worktree-card-chair-helper-sections'
-import { ChairWorkflowRow } from './worktree-card-chair-workflow-row'
+import { ChairWorkflowGroup } from './worktree-card-chair-workflow-group'
 
 type ChairBlockProps = {
   chair: DashboardAgentRowData
@@ -62,7 +62,7 @@ export const ChairBlock = React.memo(function ChairBlock({
   // Why: orchestration metadata is external; skip a child that is already an ancestor so a cycle cannot recurse.
   const nested = model.nested.filter((row) => !descendantAncestors.has(row.paneKey))
   const hasContent =
-    model.workflows.length > 0 ||
+    model.workflowGroups.length > 0 ||
     model.running.length > 0 ||
     model.finished.length > 0 ||
     model.background.length > 0 ||
@@ -228,15 +228,21 @@ export const ChairBlock = React.memo(function ChairBlock({
       )}
       {open && hasContent && (
         <div className="flex flex-col gap-1.5 pb-1 pl-3 pt-1">
-          {model.workflows.map((workflow) => (
-            <ChairWorkflowRow
-              key={workflow.id}
-              workflow={workflow}
-              expanded={openKeys.has(`wf:${chair.paneKey}:${workflow.id}`)}
-              onToggle={() => onToggleOpenKey(`wf:${chair.paneKey}:${workflow.id}`)}
-              onActivate={activatePane}
-            />
-          ))}
+          {model.workflowGroups.map((group) => {
+            const groupKey = `wfg:${chair.paneKey}:${group.name}`
+            const finishedKey = `wfd:${chair.paneKey}:${group.name}`
+            return (
+              <ChairWorkflowGroup
+                key={group.name}
+                group={group}
+                expanded={openKeys.has(groupKey)}
+                finishedExpanded={openKeys.has(finishedKey)}
+                onToggle={() => onToggleOpenKey(groupKey)}
+                onToggleFinished={() => onToggleOpenKey(finishedKey)}
+                onActivate={activatePane}
+              />
+            )
+          })}
           <ChairHelperSections
             chairPaneKey={chair.paneKey}
             running={model.running}

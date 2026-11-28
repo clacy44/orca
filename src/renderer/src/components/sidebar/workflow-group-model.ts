@@ -1,0 +1,153 @@
+import type { DashboardAgentRow } from '@/components/dashboard/useDashboardData'
+import type {
+  AgentWorkflowAgentSnapshot,
+  AgentWorkflowSnapshot
+} from '../../../../shared/agent-status-workflows'
+import type { AgentSubagentSnapshot } from '../../../../shared/agent-status-types'
+import { clean, formatShortAge, subagentIdOf, toHelper } from './chair-block-helpers'
+import { getAgentDotState } from './worktree-card-agent-summary'
+import { buildWorkflowRail, type WorkflowRail } from './workflow-rail-model'
+
+export const FINISHED_RUN_WINDOW_LABEL = 'in the last 15 minutes'
+
+export type ChairWorkflowRunModel = {
+  id: string
+  label: string
+  age: string
+  rail: WorkflowRail
+  /** A live roster child of this run waits on the user. */
+  needsYou: boolean
+}
+
+export type ChairFinishedRunModel = {
+  id: string
+  label: string
+  age: string
+  failed: boolean
+}
+
+export type ChairWorkflowGroupModel = {
+  name: string
+  /** "4 running, 3 done" with zero parts omitted. */
+  countText: string
+  runs: ChairWorkflowRunModel[]
+  finished: ChairFinishedRunModel[]
+  finishedLabel: string
+}
+
+const MAX_LABELLED_AGENTS = 2
+
+function runLabel(workflow: AgentWorkflowSnapshot, agents: readonly RunAgent[]): string {
+  const running = agents.filter((agent) => agent.state === 'running')
+  if (running.length > 0) {
+    const shown = running.slice(0, MAX_LABELLED_AGENTS).map((agent) => agent.label)
+    const extra = running.length - shown.length
+    return extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', ')
+  }
+  return agents.at(-1)?.label || clean(workflow.taskDescription) || 'Starting'
+}
+
+type RunAgent = Pick<AgentWorkflowAgentSnapshot, 'label' | 'state' | 'phaseIndex'>
+
+function runAgents(
+  workflow: AgentWorkflowSnapshot,
+  linked: readonly DashboardAgentRow[],
+  snapshotsById: ReadonlyMap<string, AgentSubagentSnapshot>,
+  now: number
+): RunAgent[] {
+  if (workflow.agents) {
+    return workflow.agents.map((agent) => ({
+      label: clean(agent.label),
+      state: agent.state,
+      phaseIndex: agent.phaseIndex
+    }))
+  }
+  // Why: runs whose directory has not been read yet still show their live roster children.
+  return linked.map((row) => {
+    const id = subagentIdOf(row)
+    const snapshot = id ? snapshotsById.get(id) : undefined
+    return {
+      label: toHelper(row, snapshot, now).task,
+      state: row.state === 'idle' ? 'done' : 'running',
+      phaseIndex: snapshot?.phaseIndex
+    }
+  })
+}
+
+function countText(running: number, done: number, failed: number): string {
+  const parts: string[] = []
+  if (running > 0) {
+    parts.push(`${running} running`)
+  }
+  if (done > 0) {
+    parts.push(`${done} done`)
+  }
+  if (failed > 0) {
+    parts.push(`${failed} failed`)
+  }
+  return parts.join(', ')
+}
+
+export function buildWorkflowGroups(args: {
+  workflows: readonly AgentWorkflowSnapshot[]
+  linkedByWorkflowId: ReadonlyMap<string, readonly DashboardAgentRow[]>
+  snapshotsById: ReadonlyMap<string, AgentSubagentSnapshot>
+  now: number
+}): ChairWorkflowGroupModel[] {
+  const { workflows, linkedByWorkflowId, snapshotsById, now } = args
+  const byName = new Map<string, AgentWorkflowSnapshot[]>()
+  for (const workflow of workflows) {
+    byName.set(workflow.name, [...(byName.get(workflow.name) ?? []), workflow])
+  }
+  const groups = [...byName.entries()].map(([name, members]): ChairWorkflowGroupModel => {
+    const live = members
+      .filter((w) => w.state === 'running')
+      .sort((a, b) => a.startedAt - b.startedAt)
+    const ended = members
+      .filter((w) => w.state !== 'running')
+      .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt))
+    const runs = live.map((workflow): ChairWorkflowRunModel => {
+      const linked = linkedByWorkflowId.get(workflow.id) ?? []
+      const agents = runAgents(workflow, linked, snapshotsById, now)
+      return {
+        id: workflow.id,
+        label: runLabel(workflow, agents),
+        age: formatShortAge(workflow.startedAt, now),
+        rail: buildWorkflowRail(workflow, agents),
+        needsYou: linked.some((row) => {
+          const dot = getAgentDotState(row)
+          return dot === 'waiting' || dot === 'blocked'
+        })
+      }
+    })
+    const finished = ended.map(
+      (workflow): ChairFinishedRunModel => ({
+        id: workflow.id,
+        label: runLabel(
+          workflow,
+          runAgents(workflow, linkedByWorkflowId.get(workflow.id) ?? [], snapshotsById, now)
+        ),
+        age: formatShortAge(workflow.endedAt ?? workflow.startedAt, now),
+        failed: workflow.state === 'failed'
+      })
+    )
+    const failedCount = finished.filter((run) => run.failed).length
+    return {
+      name,
+      countText: countText(runs.length, finished.length - failedCount, failedCount),
+      runs,
+      finished,
+      finishedLabel: `${finished.length} finished ${FINISHED_RUN_WINDOW_LABEL}`
+    }
+  })
+  // Why: groups with live runs first, then by name's first appearance (Map order is stable).
+  return groups.sort((a, b) => Number(b.runs.length > 0) - Number(a.runs.length > 0))
+}
+
+export function countRunningRuns(groups: readonly ChairWorkflowGroupModel[]): number {
+  return groups.reduce((sum, group) => sum + group.runs.length, 0)
+}
+
+export function countFinishedRuns(groups: readonly ChairWorkflowGroupModel[]): number {
+  return groups.reduce((sum, group) => sum + group.finished.length, 0)
+}

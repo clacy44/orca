@@ -130,7 +130,9 @@ describe('buildChairBlockModel summary', () => {
       },
       subagents
     )
-    expect(model.summary).toBe('5 workflows, 3 helpers running, 6 finished, 1 background command')
+    expect(model.summary).toBe(
+      '5 workflows running, 3 helpers running, 6 finished, 1 background command'
+    )
     expect(model.summary).not.toContain('·')
   })
 
@@ -142,7 +144,9 @@ describe('buildChairBlockModel summary', () => {
       },
       [snapshot('r1'), snapshot('f1', { state: 'idle' })]
     )
-    expect(model.summary).toBe('1 workflow, 1 helper running, 1 finished, 1 background command')
+    expect(model.summary).toBe(
+      '1 workflow running, 1 helper running, 1 finished, 1 background command'
+    )
   })
 
   it('omits zero parts and is empty when there is nothing', () => {
@@ -172,13 +176,15 @@ describe('buildChairBlockModel children', () => {
         snapshot('stale-link', { workflowId: 'wf-gone', description: 'Orphan' })
       ]
     )
-    expect(model.workflows).toHaveLength(1)
-    expect(model.workflows[0].agents.map((a) => a.task)).toEqual(['design-a', 'Helper'])
-    expect(model.workflows[0].agents[0].model).toBe('Opus')
-    expect(model.workflows[0].rail.ticks).toHaveLength(2)
+    expect(model.workflowGroups).toHaveLength(1)
+    const [run] = model.workflowGroups[0].runs
+    // No run-folder agents yet, so the roster-linked children draw the rail.
+    expect(run.label).toBe('design-a')
+    expect(run.rail.ticks.map((t) => t.state)).toEqual(['running', 'done'])
+    expect(run.rail.phaseText).toBe('Design 0 of 1 done, phase 1 of 2')
     expect(model.running.map((h) => h.task)).toEqual(['Loose helper', 'Orphan'])
     expect(model.finished).toEqual([])
-    expect(model.summary).toBe('1 workflow, 2 helpers running')
+    expect(model.summary).toBe('1 workflow running, 2 helpers running')
   })
 
   it('splits unlinked helpers into running and finished by state, oldest first', () => {
@@ -204,17 +210,6 @@ describe('buildChairBlockModel children', () => {
     expect(model.running.map((h) => h.task).sort()).toEqual(
       ['design-int64-a', 'fast-worker', 'Review it'].sort()
     )
-  })
-
-  it('orders running workflows before finished ones, then by start time', () => {
-    const model = build({
-      workflows: [
-        workflow('done-early', { state: 'done', startedAt: 1, endedAt: 2 }),
-        workflow('run-late', { startedAt: NOW - 1 * MIN }),
-        workflow('run-early', { startedAt: NOW - 8 * MIN })
-      ]
-    })
-    expect(model.workflows.map((w) => w.id)).toEqual(['run-early', 'run-late', 'done-early'])
   })
 
   it('returns non-subagent children as nested rows and never counts them as helpers', () => {
@@ -266,9 +261,9 @@ describe('buildChairBlockModel children', () => {
       now: NOW,
       childrenByParentPaneKey: new Map([[nested.paneKey, [grandchild]]])
     })
-    expect(model.summary).toBe('2 need you, 1 workflow, 1 agent')
-    expect(model.workflows[0].agents[0].dot).toBe('waiting')
-    expect(model.workflows[0].rail.ticks.map((t) => t.state)).toEqual(['running'])
+    expect(model.summary).toBe('2 need you, 1 workflow running, 1 agent')
+    expect(model.workflowGroups[0].runs[0].needsYou).toBe(true)
+    expect(model.workflowGroups[0].runs[0].rail.ticks.map((t) => t.state)).toEqual(['running'])
   })
 
   it('stops counting attention at a cycle', () => {
@@ -366,5 +361,176 @@ describe('buildChairBlockModel now line', () => {
   it('does not claim "no open work" while helpers are still running', () => {
     const model = build({ state: 'done' }, [snapshot('r1')])
     expect(model.now.text).toBe('Finished its turn, 1 still running')
+  })
+})
+
+describe('buildChairBlockModel workflow groups', () => {
+  const seat = (label: string, state: 'running' | 'done', phaseIndex?: number) => ({
+    id: label,
+    label,
+    state,
+    ...(phaseIndex === undefined ? {} : { phaseIndex })
+  })
+  const seatsRun = (id: string, overrides: Partial<AgentWorkflowSnapshot> = {}) =>
+    workflow(id, {
+      name: 'engine-chair-seats',
+      description: 'Seats of the engine chair, one after the other',
+      phases: [{ title: 'Seats' }],
+      ...overrides
+    })
+
+  it('groups runs by name with a running and done count, omitting zero parts', () => {
+    const model = build({
+      workflows: [
+        seatsRun('r1'),
+        seatsRun('r2'),
+        seatsRun('d1', { state: 'done', endedAt: NOW - 3 * MIN }),
+        workflow('other', { name: 'other-flow' })
+      ]
+    })
+    expect(model.workflowGroups.map((g) => g.name)).toEqual(['engine-chair-seats', 'other-flow'])
+    expect(model.workflowGroups[0].countText).toBe('2 running, 1 done')
+    expect(model.workflowGroups[0].runs.map((r) => r.id)).toEqual(['r1', 'r2'])
+    expect(model.workflowGroups[1].countText).toBe('1 running')
+    expect(model.summary).toBe('3 workflows running, 1 workflow finished')
+  })
+
+  it('counts only done runs as done and failed runs separately', () => {
+    const model = build({
+      workflows: [
+        seatsRun('d1', { state: 'done', endedAt: NOW - MIN }),
+        seatsRun('f1', { state: 'failed', endedAt: NOW - 2 * MIN })
+      ]
+    })
+    expect(model.workflowGroups[0].countText).toBe('1 done, 1 failed')
+    expect(model.summary).toBe('2 workflows finished')
+  })
+
+  it('ends the summary with finished runs, with and without running work', () => {
+    const finished = (id: string) => seatsRun(id, { state: 'done', endedAt: NOW - MIN })
+    expect(build({ workflows: [finished('a')] }).summary).toBe('1 workflow finished')
+    expect(build({ workflows: [finished('a'), finished('b'), finished('c')] }).summary).toBe(
+      '3 workflows finished'
+    )
+    const model = build(
+      {
+        workflows: [seatsRun('r1'), finished('a'), finished('b')],
+        backgroundCommands: [{ id: 'b1', label: 'x', kind: 'shell', startedAt: NOW }]
+      },
+      [snapshot('h1')]
+    )
+    expect(model.summary).toBe(
+      '1 workflow running, 1 helper running, 1 background command, 2 workflows finished'
+    )
+  })
+
+  it('never exposes a workflow description', () => {
+    const model = build({ workflows: [seatsRun('r1', { taskDescription: 'Per-run title' })] })
+    expect(JSON.stringify(model)).not.toContain('Seats of the engine chair')
+    expect(model.workflowGroups[0]).not.toHaveProperty('description')
+  })
+
+  it('labels a run by its running agents, then the latest agent, then the task title', () => {
+    const labelOf = (workflowOverrides: Partial<AgentWorkflowSnapshot>) =>
+      build({ workflows: [seatsRun('r1', workflowOverrides)] }).workflowGroups[0].runs[0].label
+
+    expect(
+      labelOf({ agents: [seat('a', 'done'), seat('b', 'running'), seat('c', 'running')] })
+    ).toBe('b, c')
+    expect(
+      labelOf({ agents: [seat('a', 'running'), seat('b', 'running'), seat('c', 'running')] })
+    ).toBe('a, b +1')
+    expect(labelOf({ agents: [seat('a', 'done'), seat('z-last', 'done')] })).toBe('z-last')
+    expect(labelOf({ agents: [], taskDescription: 'Per-run title' })).toBe('Per-run title')
+    expect(labelOf({})).toBe('Starting')
+  })
+
+  it('draws progress from the run agents grouped by phase', () => {
+    const run = build({
+      workflows: [
+        seatsRun('r1', {
+          phases: [{ title: 'Plan' }, { title: 'Build' }],
+          agents: [seat('p', 'done', 0), seat('b1', 'done', 1), seat('b2', 'running', 1)]
+        })
+      ]
+    }).workflowGroups[0].runs[0]
+    expect(run.rail.phaseText).toBe('Build 1 of 2 done, phase 2 of 2')
+    expect(run.rail.ticks.map((t) => [t.state, t.gapBefore])).toEqual([
+      ['done', false],
+      ['done', true],
+      ['running', false]
+    ])
+    expect(build({ workflows: [seatsRun('r2')] }).workflowGroups[0].runs[0].rail.phaseText).toBe(
+      'Starting'
+    )
+  })
+
+  it('folds finished runs, most recent first, with failure and age', () => {
+    const model = build({
+      workflows: [
+        seatsRun('d1', { state: 'done', endedAt: NOW - 12 * MIN, agents: [seat('docs', 'done')] }),
+        seatsRun('d2', { state: 'done', endedAt: NOW - 3 * MIN, agents: [seat('census', 'done')] }),
+        seatsRun('f1', {
+          state: 'failed',
+          endedAt: NOW - 7 * MIN,
+          agents: [seat('proof', 'running')]
+        }),
+        seatsRun('run')
+      ]
+    })
+    const group = model.workflowGroups[0]
+    expect(group.finishedLabel).toBe('3 finished in the last 15 minutes')
+    expect(group.finished.map((r) => [r.label, r.age, r.failed])).toEqual([
+      ['census', '3m', false],
+      ['proof', '7m', true],
+      ['docs', '12m', false]
+    ])
+  })
+
+  it('reports workflows running by run in the summary beside helpers', () => {
+    const waiting = snapshot('w1', { state: 'waiting', workflowId: 'r1', phaseIndex: 0 })
+    const model = build(
+      {
+        workflows: ['r1', 'r2', 'r3', 'r4'].map((id) => seatsRun(id))
+      },
+      [waiting, snapshot('h1'), snapshot('h2')]
+    )
+    expect(model.summary).toBe('1 needs you, 4 workflows running, 2 helpers running')
+    expect(model.workflowGroups[0].runs.find((r) => r.id === 'r1')?.needsYou).toBe(true)
+  })
+
+  it('describes background commands with readable titles, newest first', () => {
+    const model = build({
+      backgroundCommands: [
+        {
+          id: 'old',
+          label: 'seat-runner',
+          kind: 'shell',
+          startedAt: NOW - 30 * MIN,
+          command: 'cd /work/runs/ecosystem-review && bash seat-runner.sh'
+        },
+        {
+          id: 'new',
+          label: 'Run the farm',
+          kind: 'shell',
+          startedAt: NOW - 2 * MIN,
+          description: 'Run the farm',
+          command: 'bash /work/farm.sh'
+        },
+        { id: 'bare', label: 'tail logs', kind: 'monitor', startedAt: NOW - 10 * MIN }
+      ]
+    })
+    expect(model.background.map((b) => b.key)).toEqual(['new', 'bare', 'old'])
+    const [fresh, bare, old] = model.background
+    expect(fresh).toMatchObject({
+      title: 'Run the farm',
+      full: 'bash /work/farm.sh',
+      age: '2m'
+    })
+    expect(bare).toMatchObject({ title: 'monitor', full: 'tail logs' })
+    expect(bare.context).toBeUndefined()
+    expect(old.title).toBe('seat-runner.sh')
+    expect(old.context).toBeTruthy()
+    expect(old.full).toBe('cd /work/runs/ecosystem-review && bash seat-runner.sh')
   })
 })

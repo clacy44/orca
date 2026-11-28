@@ -1,8 +1,7 @@
-import type { AgentSubagentState } from '../../../../shared/agent-status-types'
 import type { AgentWorkflowSnapshot } from '../../../../shared/agent-status-workflows'
 
 export type WorkflowRailTickState = 'done' | 'running' | 'pending' | 'failed'
-export type WorkflowRailTone = 'muted' | 'success' | 'danger'
+export type WorkflowRailTone = 'muted' | 'danger'
 
 export type WorkflowRailTick = {
   state: WorkflowRailTickState
@@ -16,18 +15,14 @@ export type WorkflowRail = {
   tone: WorkflowRailTone
 }
 
-/** The slice of a workflow-linked agent the rail needs. */
+/** The slice of a workflow agent the rail needs. */
 export type WorkflowRailAgent = {
-  state: AgentSubagentState
+  state: 'running' | 'done'
   phaseIndex?: number
 }
 
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`
-}
-
 type PhaseGroup = {
-  /** Index into the workflow's phases; undefined for the trailing unassigned group. */
+  /** Index into the workflow's phases; undefined for the trailing unphased group. */
   phaseIndex: number | undefined
   agents: WorkflowRailAgent[]
 }
@@ -37,12 +32,12 @@ function groupAgentsByPhase(
   phaseCount: number
 ): PhaseGroup[] {
   const byPhase = new Map<number, WorkflowRailAgent[]>()
-  const unassigned: WorkflowRailAgent[] = []
+  const unphased: WorkflowRailAgent[] = []
   for (const agent of agents) {
     const index = agent.phaseIndex
     // Why: an index past the declared phases has no title to show, so it joins the unphased group.
     if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= phaseCount) {
-      unassigned.push(agent)
+      unphased.push(agent)
       continue
     }
     const group = byPhase.get(index)
@@ -55,43 +50,34 @@ function groupAgentsByPhase(
   const groups: PhaseGroup[] = [...byPhase.entries()]
     .sort(([a], [b]) => a - b)
     .map(([phaseIndex, groupAgents]) => ({ phaseIndex, agents: groupAgents }))
-  if (unassigned.length > 0) {
-    groups.push({ phaseIndex: undefined, agents: unassigned })
+  if (unphased.length > 0) {
+    groups.push({ phaseIndex: undefined, agents: unphased })
   }
   return groups
 }
 
-function isDone(agent: WorkflowRailAgent): boolean {
-  return agent.state === 'idle'
-}
-
-function tickState(agent: WorkflowRailAgent, workflowFailed: boolean): WorkflowRailTickState {
-  if (isDone(agent)) {
-    return 'done'
-  }
-  // Why: a failed workflow's unfinished agents will never finish, so they read as failed.
-  return workflowFailed ? 'failed' : 'running'
+function isRunning(agent: WorkflowRailAgent): boolean {
+  return agent.state === 'running'
 }
 
 function describeCurrentPhase(workflow: AgentWorkflowSnapshot, groups: PhaseGroup[]): string {
-  const current = groups.find((group) => group.agents.some((agent) => !isDone(agent)))
-  const group = current ?? groups.at(-1)
+  const group = groups.find((candidate) => candidate.agents.some(isRunning)) ?? groups.at(-1)
   if (!group) {
-    return ''
+    return 'Starting'
   }
-  const done = group.agents.filter(isDone).length
+  const done = group.agents.filter((agent) => !isRunning(agent)).length
   if (group.phaseIndex === undefined) {
-    return `Agents ${done}/${group.agents.length}`
+    return `Agents ${done} of ${group.agents.length} done`
   }
   const title = workflow.phases[group.phaseIndex]?.title.trim() || `Phase ${group.phaseIndex + 1}`
-  const base = `${title} ${done}/${group.agents.length}`
+  const base = `${title} ${done} of ${group.agents.length} done`
   return workflow.phases.length > 1
     ? `${base}, phase ${group.phaseIndex + 1} of ${workflow.phases.length}`
     : base
 }
 
 /**
- * One tick per workflow-linked agent, grouped by phase in phase order, plus the
+ * One tick per agent of a run, grouped by phase in phase order, plus the
  * one-line progress text beside the rail.
  */
 export function buildWorkflowRail(
@@ -102,33 +88,14 @@ export function buildWorkflowRail(
   const groups = groupAgentsByPhase(agents, workflow.phases.length)
   const ticks: WorkflowRailTick[] = groups.flatMap((group, groupIndex) =>
     group.agents.map((agent, agentIndex) => ({
-      state: tickState(agent, failed),
+      // Why: a failed run's unfinished agents will never finish, so they read as failed.
+      state: isRunning(agent) ? (failed ? 'failed' : 'running') : 'done',
       gapBefore: groupIndex > 0 && agentIndex === 0
     }))
   )
-  const agentCount = agents.length
-
-  if (workflow.state === 'done') {
-    return {
-      ticks,
-      phaseText: agentCount > 0 ? `Done, ${plural(agentCount, 'agent', 'agents')}` : 'Done',
-      tone: 'success'
-    }
+  return {
+    ticks,
+    phaseText: describeCurrentPhase(workflow, groups),
+    tone: failed ? 'danger' : 'muted'
   }
-  if (failed) {
-    return {
-      ticks,
-      phaseText: agentCount > 0 ? `Failed, ${plural(agentCount, 'agent', 'agents')}` : 'Failed',
-      tone: 'danger'
-    }
-  }
-  if (agentCount === 0) {
-    return {
-      ticks,
-      phaseText:
-        workflow.phases.length > 0 ? plural(workflow.phases.length, 'phase', 'phases') : 'Starting',
-      tone: 'muted'
-    }
-  }
-  return { ticks, phaseText: describeCurrentPhase(workflow, groups), tone: 'muted' }
 }

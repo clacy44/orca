@@ -3,9 +3,14 @@ import { agentStateLabel } from '@/components/AgentStateDot'
 import type { DashboardAgentRow } from '@/components/dashboard/useDashboardData'
 import { lastEnteredDoneAt } from '@/components/dashboard/agent-finished-timestamp'
 import { getAgentRowPrimaryText } from '@/lib/agent-row-primary-text'
-import type { AgentWorkflowSnapshot } from '../../../../shared/agent-status-workflows'
 import { getAgentDotState } from './worktree-card-agent-summary'
-import { buildWorkflowRail, type WorkflowRail } from './workflow-rail-model'
+import {
+  buildWorkflowGroups,
+  countFinishedRuns,
+  countRunningRuns,
+  type ChairWorkflowGroupModel
+} from './workflow-group-model'
+import { describeBackgroundCommand } from '../../../../shared/background-command-description'
 import {
   clean,
   formatShortAge,
@@ -19,19 +24,13 @@ export type { ChairHelperModel } from './chair-block-helpers'
 
 export type ChairNowTone = 'muted' | 'attention'
 
-export type ChairWorkflowModel = {
-  id: string
-  name: string
-  description: string
-  age: string
-  rail: WorkflowRail
-  agents: ChairHelperModel[]
-}
-
 export type ChairBackgroundModel = {
   key: string
-  label: string
-  kind: string
+  /** Readable title from the command's description or script name. */
+  title: string
+  context?: string
+  /** The full (already redacted) command, else the label; shown on hover. */
+  full: string
   age: string
 }
 
@@ -43,7 +42,7 @@ export type ChairBlockModel = {
   summary: string
   /** Leading "N needs you" part of `summary`, or '' when nothing waits on the user. */
   summaryAttention: string
-  workflows: ChairWorkflowModel[]
+  workflowGroups: ChairWorkflowGroupModel[]
   running: ChairHelperModel[]
   finished: ChairHelperModel[]
   background: ChairBackgroundModel[]
@@ -95,14 +94,6 @@ function describeNow(
   return { text: lastMessage || primary || agentStateLabel('idle'), tone: 'muted' }
 }
 
-function sortWorkflows(workflows: readonly AgentWorkflowSnapshot[]): AgentWorkflowSnapshot[] {
-  return [...workflows].sort((a, b) => {
-    const aRunning = a.state === 'running' ? 0 : 1
-    const bRunning = b.state === 'running' ? 0 : 1
-    return aRunning - bRunning || a.startedAt - b.startedAt
-  })
-}
-
 function byStartedAt<T extends { startedAt: number }>(a: T, b: T): number {
   return a.startedAt - b.startedAt
 }
@@ -142,40 +133,32 @@ export function buildChairBlockModel(args: {
     const id = subagentIdOf(row)
     return toHelper(row, id ? snapshotsById.get(id) : undefined, now)
   }
-  const workflows: ChairWorkflowModel[] = sortWorkflows(workflowSnapshots).map((workflow) => {
-    const rows = [...(linked.get(workflow.id) ?? [])].sort(byStartedAt)
-    const rail = buildWorkflowRail(
-      workflow,
-      rows.map((row) => {
-        const id = subagentIdOf(row)
-        const snapshot = id ? snapshotsById.get(id) : undefined
-        return {
-          state: row.state === 'idle' ? 'idle' : 'working',
-          phaseIndex: snapshot?.phaseIndex
-        }
-      })
-    )
-    const ended = workflow.state !== 'running' && workflow.endedAt !== undefined
-    return {
-      id: workflow.id,
-      name: workflow.name,
-      description: clean(workflow.description),
-      age: formatShortAge(ended ? (workflow.endedAt ?? 0) : workflow.startedAt, now),
-      rail,
-      agents: rows.map(helperOf)
-    }
+  const workflowGroups = buildWorkflowGroups({
+    workflows: workflowSnapshots,
+    linkedByWorkflowId: linked,
+    snapshotsById,
+    now
   })
+  const runningRuns = countRunningRuns(workflowGroups)
 
   const runningHelpers = running.sort(byStartedAt).map(helperOf)
   const finishedHelpers = finished.sort(byStartedAt).map(helperOf)
   const background: ChairBackgroundModel[] = [...(chair.entry.backgroundCommands ?? [])]
-    .sort(byStartedAt)
-    .map((command) => ({
-      key: command.id,
-      label: command.label,
-      kind: command.kind,
-      age: formatShortAge(command.startedAt, now)
-    }))
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .map((command) => {
+      const { title, context } = describeBackgroundCommand({
+        description: command.description,
+        command: command.command,
+        kind: command.kind
+      })
+      return {
+        key: command.id,
+        title,
+        ...(context ? { context } : {}),
+        full: clean(command.command) || command.label,
+        age: formatShortAge(command.startedAt, now)
+      }
+    })
 
   const primary = conversationName ?? getAgentRowPrimaryText(chair.entry)
   const doneAt = lastEnteredDoneAt(chair)
@@ -201,14 +184,15 @@ export function buildChairBlockModel(args: {
     }),
     summary: describeSummary({
       needsYou,
-      workflows: workflows.length,
+      workflowsRunning: runningRuns,
+      workflowsFinished: countFinishedRuns(workflowGroups),
       running: runningHelpers.length,
       nested: nested.length,
       finished: finishedHelpers.length,
       background: background.length
     }),
     summaryAttention: needsYou > 0 ? needsYouLabel(needsYou) : '',
-    workflows,
+    workflowGroups,
     running: runningHelpers,
     finished: finishedHelpers,
     background,

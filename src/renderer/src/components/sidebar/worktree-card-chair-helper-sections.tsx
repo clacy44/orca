@@ -176,11 +176,23 @@ export function ChairHelperSections({
           />
           {backgroundOpen &&
             background.map((command) => (
-              <div key={command.key} className={ROW_GRID} title={command.label}>
-                <span className="flex items-center justify-center text-muted-foreground">
+              <div
+                key={command.key}
+                className={cn(ROW_GRID, 'items-start')}
+                title={command.full}
+                data-background-command
+              >
+                <span className="flex h-[17px] items-center justify-center text-muted-foreground">
                   <SquareTerminal className="size-2.5" aria-hidden />
                 </span>
-                <span className="truncate text-foreground/80">{command.label}</span>
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate text-foreground/80">{command.title}</span>
+                  {command.context && (
+                    <span className="truncate text-[10px] text-muted-foreground">
+                      {command.context}
+                    </span>
+                  )}
+                </span>
                 <span className="text-[10px] tabular-nums text-muted-foreground">
                   {command.age}
                 </span>

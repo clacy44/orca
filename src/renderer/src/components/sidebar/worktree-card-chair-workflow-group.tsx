@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import { AgentStateDot } from '@/components/AgentStateDot'
 import { cn } from '@/lib/utils'
 import { stopActivationKeyPropagation } from './chair-block-key-handling'
-import type { ChairWorkflowModel } from './chair-block-model'
+import type { ChairFinishedRunModel, ChairWorkflowGroupModel } from './workflow-group-model'
 import type { WorkflowRailTickState, WorkflowRailTone } from './workflow-rail-model'
 
 const TICK_CLASS: Record<WorkflowRailTickState, string> = {
@@ -15,35 +15,73 @@ const TICK_CLASS: Record<WorkflowRailTickState, string> = {
 
 const TONE_CLASS: Record<WorkflowRailTone, string> = {
   muted: 'text-muted-foreground',
-  success: 'text-status-success',
   danger: 'text-destructive'
 }
 
-type ChairWorkflowRowProps = {
-  workflow: ChairWorkflowModel
-  expanded: boolean
-  onToggle: () => void
-  /** Focuses the chair pane; workflow agents have no pane of their own. */
-  onActivate: () => void
-}
+const TOGGLE_CLASS = cn(
+  'rounded-sm text-left hover:bg-worktree-sidebar-accent/55 dark:hover:bg-worktree-sidebar-foreground/[0.035]',
+  'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-worktree-sidebar-ring'
+)
 
-export function ChairWorkflowRow({
-  workflow,
-  expanded,
-  onToggle,
-  onActivate
-}: ChairWorkflowRowProps): React.JSX.Element {
-  const handleToggle = useCallback(
-    (e: React.MouseEvent<HTMLButtonElement>) => {
+type ToggleHandler = (e: React.MouseEvent<HTMLButtonElement>) => void
+
+function useToggleHandler(onToggle: () => void): ToggleHandler {
+  return useCallback(
+    (e) => {
       e.preventDefault()
       e.stopPropagation()
       onToggle()
     },
     [onToggle]
   )
-  const { rail } = workflow
+}
+
+function FinishedRunRow({ run }: { run: ChairFinishedRunModel }): React.JSX.Element {
   return (
-    <div className="flex flex-col gap-0.5" data-chair-workflow={workflow.id}>
+    <div
+      className="grid grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-1.5 text-foreground/80"
+      data-finished-run={run.failed ? 'failed' : 'done'}
+      title={run.label}
+    >
+      <span className="flex items-center justify-center">
+        {run.failed ? (
+          <span className="block size-[9px] rounded-full bg-destructive" aria-hidden />
+        ) : (
+          <AgentStateDot state="done" size="sm" />
+        )}
+      </span>
+      <span className="truncate">{run.label}</span>
+      <span className="flex items-center gap-1.5 text-[10px] tabular-nums text-muted-foreground">
+        {run.failed && <span className="text-destructive">Failed</span>}
+        {run.age}
+      </span>
+    </div>
+  )
+}
+
+type ChairWorkflowGroupProps = {
+  group: ChairWorkflowGroupModel
+  expanded: boolean
+  finishedExpanded: boolean
+  onToggle: () => void
+  onToggleFinished: () => void
+  /** Focuses the chair pane; runs have no pane of their own. */
+  onActivate: () => void
+}
+
+/** One saved workflow, however many times it runs: header, live runs, folded finished runs. */
+export function ChairWorkflowGroup({
+  group,
+  expanded,
+  finishedExpanded,
+  onToggle,
+  onToggleFinished,
+  onActivate
+}: ChairWorkflowGroupProps): React.JSX.Element {
+  const handleToggle = useToggleHandler(onToggle)
+  const handleToggleFinished = useToggleHandler(onToggleFinished)
+  return (
+    <div className="flex flex-col gap-0.5" data-chair-workflow-group={group.name}>
       <button
         type="button"
         draggable={false}
@@ -52,72 +90,91 @@ export function ChairWorkflowRow({
         onKeyDown={stopActivationKeyPropagation}
         onMouseDown={(e) => e.stopPropagation()}
         className={cn(
-          'grid w-full grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-1.5 rounded-sm px-1 py-px text-left',
-          'hover:bg-worktree-sidebar-accent/55 dark:hover:bg-worktree-sidebar-foreground/[0.035]',
-          'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-worktree-sidebar-ring'
+          TOGGLE_CLASS,
+          'grid w-full grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-1.5 px-1 py-px'
         )}
       >
         <span className="flex items-center justify-center">
           <span className="block size-[7px] rotate-45 bg-workflow-accent" aria-hidden />
         </span>
-        <span className="truncate text-workflow-accent">{workflow.name}</span>
-        <span className="flex items-center gap-1.5 text-[10px] tabular-nums text-muted-foreground">
-          {workflow.age}
+        <span className="truncate text-workflow-accent">{group.name}</span>
+        <span className="flex items-center gap-1.5 text-muted-foreground">
+          {group.countText}
           <ChevronRight
             className={cn('size-3 transition-transform duration-150', expanded && 'rotate-90')}
             aria-hidden
           />
         </span>
       </button>
-      <div className="flex items-center gap-2 pl-6 pr-1" data-workflow-rail>
-        {rail.ticks.length > 0 && (
-          <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
-            {rail.ticks.map((tick, index) => (
-              <span
-                key={index}
-                data-tick={tick.state}
-                className={cn(
-                  'block h-[5px] w-[10px] rounded-[1px]',
-                  TICK_CLASS[tick.state],
-                  tick.gapBefore && 'ml-1.5'
-                )}
-              />
-            ))}
-          </span>
-        )}
-        <span className={cn('min-w-0 truncate', TONE_CLASS[rail.tone])}>{rail.phaseText}</span>
-      </div>
       {expanded && (
-        <>
-          {workflow.description && (
-            <div className="px-1 pl-6 text-muted-foreground">{workflow.description}</div>
-          )}
-          {workflow.agents.length > 0 && (
-            <div className="ml-6 flex flex-col gap-px border-l border-workflow-accent/35 pl-2">
-              {workflow.agents.map((agent) => (
-                <div
-                  key={agent.key}
-                  className="grid cursor-pointer grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-1.5 rounded-sm py-px worktree-agent-row-hover"
-                  data-workflow-agent={agent.state}
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onActivate()
-                  }}
-                >
-                  <span className="flex items-center justify-center">
-                    <AgentStateDot state={agent.state === 'done' ? 'done' : agent.dot} size="sm" />
+        <div className="ml-6 flex flex-col gap-1 border-l border-workflow-accent/35 pl-2">
+          {group.runs.map((run) => (
+            <div
+              key={run.id}
+              className="grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1.5 gap-y-px rounded-sm worktree-agent-row-hover"
+              data-workflow-run={run.id}
+              onClick={(e) => {
+                e.stopPropagation()
+                onActivate()
+              }}
+            >
+              <span className="flex min-w-0 items-center gap-1">
+                {run.needsYou && <AgentStateDot state="waiting" size="sm" />}
+                <span className="truncate" title={run.label}>
+                  {run.label}
+                </span>
+              </span>
+              <span className="text-[10px] tabular-nums text-muted-foreground">{run.age}</span>
+              <span className="flex min-w-0 items-center gap-2" data-workflow-rail>
+                {run.rail.ticks.length > 0 && (
+                  <span className="flex shrink-0 items-center gap-0.5" aria-hidden>
+                    {run.rail.ticks.map((tick, index) => (
+                      <span
+                        key={index}
+                        data-tick={tick.state}
+                        className={cn(
+                          'block h-[5px] w-[10px] rounded-[1px]',
+                          TICK_CLASS[tick.state],
+                          tick.gapBefore && 'ml-1.5'
+                        )}
+                      />
+                    ))}
                   </span>
-                  <span className="truncate text-foreground/90">{agent.task}</span>
-                  {agent.model && (
-                    <span className="max-w-24 truncate text-[10px] text-muted-foreground">
-                      {agent.model}
-                    </span>
-                  )}
-                </div>
-              ))}
+                )}
+                <span className={cn('min-w-0 truncate text-[11px]', TONE_CLASS[run.rail.tone])}>
+                  {run.rail.phaseText}
+                </span>
+              </span>
             </div>
+          ))}
+          {group.finished.length > 0 && (
+            <>
+              <button
+                type="button"
+                draggable={false}
+                aria-expanded={finishedExpanded}
+                onClick={handleToggleFinished}
+                onKeyDown={stopActivationKeyPropagation}
+                onMouseDown={(e) => e.stopPropagation()}
+                className={cn(
+                  TOGGLE_CLASS,
+                  'flex items-center gap-1.5 py-px text-muted-foreground'
+                )}
+              >
+                <ChevronRight
+                  className={cn(
+                    'size-3 shrink-0 transition-transform duration-150',
+                    finishedExpanded && 'rotate-90'
+                  )}
+                  aria-hidden
+                />
+                <span className="truncate">{group.finishedLabel}</span>
+              </button>
+              {finishedExpanded &&
+                group.finished.map((run) => <FinishedRunRow key={run.id} run={run} />)}
+            </>
           )}
-        </>
+        </div>
       )}
     </div>
   )

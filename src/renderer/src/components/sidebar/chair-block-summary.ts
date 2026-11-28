@@ -39,18 +39,19 @@ export function countNeedsYou(
 
 export function describeSummary(counts: {
   needsYou: number
-  workflows: number
+  workflowsRunning: number
   running: number
   nested: number
   finished: number
   background: number
+  workflowsFinished: number
 }): string {
   const parts: string[] = []
   if (counts.needsYou > 0) {
     parts.push(needsYouLabel(counts.needsYou))
   }
-  if (counts.workflows > 0) {
-    parts.push(plural(counts.workflows, 'workflow', 'workflows'))
+  if (counts.workflowsRunning > 0) {
+    parts.push(`${plural(counts.workflowsRunning, 'workflow', 'workflows')} running`)
   }
   if (counts.running > 0) {
     parts.push(runningHelpersLabel(counts.running))
@@ -63,6 +64,9 @@ export function describeSummary(counts: {
   }
   if (counts.background > 0) {
     parts.push(backgroundCommandsLabel(counts.background))
+  }
+  if (counts.workflowsFinished > 0) {
+    parts.push(`${plural(counts.workflowsFinished, 'workflow', 'workflows')} finished`)
   }
   return parts.join(', ')
 }
