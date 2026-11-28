@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { describeBackgroundCommand } from './background-command-description'
+import { describeBackgroundCommand, redactCommandSecrets } from './background-command-description'
 
 type Input = Parameters<typeof describeBackgroundCommand>[0]
 type Expected = ReturnType<typeof describeBackgroundCommand>
@@ -105,6 +105,28 @@ const CASES: [string, Input, Expected][] = [
   ],
   ['nothing at all falls back to Command', {}, { title: 'Command' }],
   [
+    'a secret env value is hidden in the context and the title',
+    { command: 'GITHUB_TOKEN=ghp_x npm publish' },
+    { title: 'npm publish', context: 'GITHUB_TOKEN=…' }
+  ],
+  [
+    'secret-looking names and long values are hidden, plain ones kept',
+    {
+      command: `API_KEY=k MY_PASSWORD=p CLOUD_SESSION=s FARM_DB=replset LONG=${'v'.repeat(30)} bash run.sh`
+    },
+    { title: 'run.sh', context: 'API_KEY=…, MY_PASSWORD=…, CLOUD_SESSION=…, +2 more' }
+  ],
+  [
+    'a long non-secret env value is hidden',
+    { command: `LONG=${'v'.repeat(30)} make` },
+    { title: 'make', context: 'LONG=…' }
+  ],
+  [
+    'a secret in the command never leaks through a description context',
+    { description: 'Publish it', command: 'curl --token abc https://x' },
+    { title: 'Publish it', context: 'curl --token …' }
+  ],
+  [
     'only env assignments and cd fall back',
     { command: 'cd /a && FOO=1' },
     { title: 'Command', context: 'in a; FOO=1' }
@@ -132,5 +154,41 @@ describe('describeBackgroundCommand', () => {
       expect(() => describeBackgroundCommand({ command })).not.toThrow()
       expect(describeBackgroundCommand({ command }).title.length).toBeGreaterThan(0)
     }
+  })
+})
+
+describe('redactCommandSecrets', () => {
+  const REDACTIONS: [string, string][] = [
+    ['GITHUB_TOKEN=ghp_x npm publish', 'GITHUB_TOKEN=… npm publish'],
+    ['cd /a && NPM_AUTH="a b c" npm publish', 'cd /a && NPM_AUTH=… npm publish'],
+    ["echo hi; DB_PASS='p w' run", 'echo hi; DB_PASS=… run'],
+    ['FARM_DB=replset bash farm.sh', 'FARM_DB=replset bash farm.sh'],
+    ['curl --token abc https://x', 'curl --token … https://x'],
+    ['curl --token=abc https://x', 'curl --token=… https://x'],
+    [
+      'tool --password "p q" --api-key k1 --secret s1 go',
+      'tool --password … --api-key … --secret … go'
+    ],
+    ['mkdir -p build && ssh -p 22 host', 'mkdir -p build && ssh -p 22 host'],
+    ['docker run -p 8080:80 img', 'docker run -p 8080:80 img'],
+    ['mkdir -p dir/sub', 'mkdir -p dir/sub'],
+    ['x --tokenizer fast', 'x --tokenizer fast']
+  ]
+  it.each(REDACTIONS)('%s', (input, expected) => {
+    expect(redactCommandSecrets(input)).toBe(expected)
+  })
+
+  it('is bounded and never throws', () => {
+    for (const text of [
+      '',
+      'A_TOKEN=',
+      '--token',
+      '-p ',
+      `TOKEN=${'x'.repeat(100_000)}`,
+      `${'A_KEY=1 '.repeat(5000)}`
+    ]) {
+      expect(() => redactCommandSecrets(text)).not.toThrow()
+    }
+    expect(redactCommandSecrets(`TOKEN=${'x'.repeat(100_000)}`)).not.toContain('xxxx')
   })
 })

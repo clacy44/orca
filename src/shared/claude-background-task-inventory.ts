@@ -1,5 +1,6 @@
 import { AGENT_STATUS_MAX_SUBAGENTS } from './agent-status-types'
 import { AGENT_STATUS_MAX_BACKGROUND_COMMANDS } from './agent-status-workflows'
+import { redactCommandSecrets } from './background-command-description'
 
 const CLAUDE_TERMINAL_BACKGROUND_TASK_STATUSES = new Set([
   'idle',
@@ -131,7 +132,9 @@ export function readClaudeBackgroundCommands(
     const kind = typeof obj.type === 'string' ? obj.type.trim().toLowerCase() : ''
     const status = typeof obj.status === 'string' ? obj.status.trim().toLowerCase() : ''
     const description = readTrimmedString(obj.description)
-    const command = readTrimmedString(obj.command)
+    // Why: the raw command line leaves the listener; secrets in it must not.
+    const rawCommand = readTrimmedString(obj.command)
+    const command = rawCommand === undefined ? undefined : redactCommandSecrets(rawCommand)
     const label = description ?? command
     if (
       kind.length === 0 ||

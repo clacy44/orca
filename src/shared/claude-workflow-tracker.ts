@@ -23,6 +23,8 @@ export type TrackedClaudeWorkflow = AgentWorkflowSnapshot & {
   agentsScannedAt?: number
   /** The one rescan after the workflow finished has happened. */
   agentsFinalScanned?: true
+  /** `phases` were derived from agent sidecars (the script declared none). */
+  phasesDerived?: true
   /** Agent ids observed live in the roster, so a later absence reads as finished. */
   seenAgentIds?: Set<string>
 }
@@ -151,12 +153,25 @@ export function recordClaudeWorkflowToolEvent(
 
 export const CLAUDE_FINISHED_WORKFLOW_TTL_MS = 15 * 60 * 1000
 
-/** Drops done/failed workflows finished longer ago than the retention window; true when any left. */
+export const CLAUDE_WORKFLOW_TOMBSTONES_MAX = 32
+
+/** Remembers pruned entry ids (oldest dropped past the cap) so a still-listed entry is not re-added. */
+export function addClaudeWorkflowTombstones(tombstones: Set<string>, ids: readonly string[]): void {
+  for (const id of ids) {
+    tombstones.delete(id)
+    tombstones.add(id)
+  }
+  while (tombstones.size > CLAUDE_WORKFLOW_TOMBSTONES_MAX) {
+    tombstones.delete(tombstones.values().next().value as string)
+  }
+}
+
+/** Drops done/failed workflows finished longer ago than the retention window; returns the task/entry ids they carried. */
 export function pruneFinishedClaudeWorkflows(
   workflows: TrackedClaudeWorkflow[],
   now: number
-): boolean {
-  let pruned = false
+): string[] {
+  const prunedIds: string[] = []
   for (let index = workflows.length - 1; index >= 0; index--) {
     const workflow = workflows[index]
     if (workflow.state === 'running') {
@@ -165,10 +180,14 @@ export function pruneFinishedClaudeWorkflows(
     workflow.endedAt ??= now
     if (now - workflow.endedAt > CLAUDE_FINISHED_WORKFLOW_TTL_MS) {
       workflows.splice(index, 1)
-      pruned = true
+      for (const id of [workflow.taskId, workflow.entryId]) {
+        if (id !== undefined && !prunedIds.includes(id)) {
+          prunedIds.push(id)
+        }
+      }
     }
   }
-  return pruned
+  return prunedIds
 }
 
 function workflowStateForStatus(status: unknown): AgentWorkflowSnapshot['state'] {
@@ -196,7 +215,7 @@ export function foldClaudeBackgroundTasksIntoWorkflows(
   workflows: TrackedClaudeWorkflow[],
   rawTasks: unknown,
   now: number,
-  options: { authoritativeAbsence?: boolean } = {}
+  options: { authoritativeAbsence?: boolean; tombstones?: ReadonlySet<string> } = {}
 ): void {
   if (!Array.isArray(rawTasks)) {
     return
@@ -239,6 +258,10 @@ export function foldClaudeBackgroundTasksIntoWorkflows(
         delete matched.taskDescription
       }
       finishWorkflow(matched, state, now)
+      continue
+    }
+    // Why: a pruned run Claude still lists would otherwise reappear as a fresh done workflow.
+    if (options.tombstones?.has(entryId)) {
       continue
     }
     if (workflows.length >= AGENT_STATUS_MAX_WORKFLOWS) {

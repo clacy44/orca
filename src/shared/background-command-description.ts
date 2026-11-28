@@ -38,6 +38,13 @@ const INLINE_CODE_FLAGS = new Set([
 ])
 const SHELL_OPERATOR = /^(?:&&|\|\|?|;|>>?|<|\d?>&?\d?)$/
 
+const SECRET_NAME = /key|token|secret|pass|pwd|auth|cred|cookie|session|private/i
+const MAX_SECRET_VALUE_LENGTH = 24
+const REDACTED = '…'
+const VALUE = String.raw`"[^"]*"|'[^']*'|[^\s"']*`
+const ENV_ASSIGNMENT = new RegExp(String.raw`(^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=(${VALUE})`, 'g')
+const SECRET_FLAG = /(--(?:token|password|api-key|secret)(?:=|\s+))("[^"]*"|'[^']*'|\S+)/gi
+
 export type BackgroundCommandDescription = { title: string; context?: string }
 
 function unquote(token: string): string {
@@ -66,9 +73,31 @@ function parentFolderName(path: string): string {
   return pathSegments(path).at(-2) ?? ''
 }
 
+/** Replaces secret-looking values (env assignments, --token/--password/--api-key/--secret flags) with `…`; bounded, never throws. */
+export function redactCommandSecrets(text: string): string {
+  try {
+    return text
+      .slice(0, MAX_PARSE_LENGTH)
+      .replace(ENV_ASSIGNMENT, (match, lead: string, name: string) =>
+        SECRET_NAME.test(name) ? `${lead}${name}=${REDACTED}` : match
+      )
+      .replace(SECRET_FLAG, `$1${REDACTED}`)
+  } catch {
+    return ''
+  }
+}
+
 function envContext(assignments: string[]): string {
-  const listed = assignments.slice(0, MAX_ENV_LISTED).join(', ')
-  const more = assignments.length - MAX_ENV_LISTED
+  const shown = assignments.map((assignment) => {
+    const split = assignment.indexOf('=')
+    const name = assignment.slice(0, split)
+    const value = assignment.slice(split + 1)
+    return SECRET_NAME.test(name) || value.length > MAX_SECRET_VALUE_LENGTH
+      ? `${name}=${REDACTED}`
+      : assignment
+  })
+  const listed = shown.slice(0, MAX_ENV_LISTED).join(', ')
+  const more = shown.length - MAX_ENV_LISTED
   return more > 0 ? `${listed}, +${more} more` : listed
 }
 
@@ -111,7 +140,7 @@ function scriptTitle(tokens: string[]): { title: string; temp?: string } | null 
 }
 
 function describeCommand(command: string): BackgroundCommandDescription | null {
-  let rest = command.slice(0, MAX_PARSE_LENGTH).trim()
+  let rest = redactCommandSecrets(command).trim()
   let dir: string | undefined
   const env: string[] = []
   for (let changed = true; changed && rest.length > 0; ) {

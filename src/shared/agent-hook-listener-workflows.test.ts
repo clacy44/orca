@@ -536,6 +536,89 @@ describe('workflow run agents and retention', () => {
     expect(started?.workflows?.[0].agents).toBeUndefined()
   })
 
+  it('does not resurrect a pruned workflow that Claude still lists as completed', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    const state = createHookListenerState()
+    launch(state)
+    const completed = {
+      background_tasks: [
+        { id: 'task_9', type: 'workflow', status: 'completed', name: 'release-train' }
+      ]
+    }
+    claudeEvent(state, PANE, { hook_event_name: 'Stop', ...completed })
+    vi.setSystemTime(T0 + 15 * 60 * 1000 + 1)
+    expect(leadTool(state)?.workflows).toBeUndefined()
+    for (let i = 1; i <= 3; i++) {
+      vi.setSystemTime(T0 + 16 * 60 * 1000 * i)
+      expect(
+        claudeEvent(state, PANE, { hook_event_name: 'Stop', ...completed })?.workflows
+      ).toBeUndefined()
+    }
+    clearPaneCacheState(state, PANE)
+    expect(state.claudeWorkflowTombstonesByPaneKey.size).toBe(0)
+  })
+
+  it('moves the tombstones with the pane and clears them on interrupt', () => {
+    const state = createHookListenerState()
+    state.claudeWorkflowTombstonesByPaneKey.set(PANE, new Set(['e1']))
+    movePaneCacheState(state, PANE, OTHER_PANE)
+    expect(state.claudeWorkflowTombstonesByPaneKey.has(OTHER_PANE)).toBe(true)
+    markClaudeLeadTurnInterrupted(state, OTHER_PANE)
+    expect(state.claudeWorkflowTombstonesByPaneKey.size).toBe(0)
+  })
+
+  it('marks a stopped agent done without waiting for a scan, even if never linked', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    const state = createHookListenerState()
+    launch(state)
+    sidecar('a1', { description: 'design-a' })
+    sidecar('a9', { description: 'never linked' })
+    startChild(state, 'a1', 'general-purpose')
+    const stop = (agentId: string) =>
+      claudeEvent(state, PANE, {
+        hook_event_name: 'SubagentStop',
+        agent_id: agentId,
+        transcript_path: transcriptPath
+      })
+    startChild(state, 'a9', 'general-purpose')
+    vi.setSystemTime(T0 + 100)
+    expect(stop('a1')?.workflows?.[0].agents?.find((a) => a.id === 'a1')?.state).toBe('done')
+    stop('a9')
+    vi.setSystemTime(T0 + 6000)
+    const scanned = leadTool(state)
+    expect(scanned?.workflows?.[0].agents?.map((a) => [a.id, a.state])).toEqual([
+      ['a1', 'done'],
+      ['a9', 'done']
+    ])
+  })
+
+  it('derives phases from the agents for a workflow launched without a script', () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(T0)
+    const state = createHookListenerState()
+    claudeEvent(state, PANE, { hook_event_name: 'UserPromptSubmit', prompt: 'go' })
+    claudeEvent(state, PANE, {
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Workflow',
+      tool_use_id: 'toolu_w1',
+      tool_input: { name: 'engine-chair-seats' }
+    })
+    claudeEvent(state, PANE, {
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Workflow',
+      tool_use_id: 'toolu_w1',
+      tool_response: { runId: RUN_ID }
+    })
+    sidecar('a1', { description: 'seat-a', workflowPhase: 'Design' })
+    const scanned = leadTool(state)
+    expect(scanned?.workflows?.[0].phases).toEqual([{ title: 'Design' }])
+    expect(scanned?.workflows?.[0].agents).toEqual([
+      { id: 'a1', label: 'seat-a', phaseIndex: 0, state: 'running' }
+    ])
+  })
+
   it('rescans once more after the workflow finishes and marks every agent done', () => {
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(T0)

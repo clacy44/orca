@@ -3,10 +3,11 @@
 // Finished workflow agents leave the live roster, so the directory is the only
 // place the whole run stays visible.
 
-import { readdirSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   AGENT_STATUS_MAX_WORKFLOW_AGENTS,
+  AGENT_STATUS_MAX_WORKFLOW_PHASES,
   type AgentWorkflowAgentSnapshot
 } from './agent-status-workflows'
 import type { ClaudeSubagentRoster } from './claude-subagent-roster'
@@ -22,16 +23,33 @@ export function noteClaudeWorkflowAgentSeen(
   agentId: string
 ): void {
   const seen = (workflow.seenAgentIds ??= new Set())
-  if (seen.size < AGENT_STATUS_MAX_WORKFLOW_AGENTS * 2) {
-    seen.add(agentId)
+  seen.delete(agentId)
+  seen.add(agentId)
+  // Why: stops of unrelated agents are recorded too; keep only the newest so the set stays bounded.
+  while (seen.size > AGENT_STATUS_MAX_WORKFLOW_AGENTS * 2) {
+    seen.delete(seen.values().next().value as string)
   }
 }
 
-function readRunAgents(
-  runDir: string,
-  workflow: TrackedClaudeWorkflow,
-  roster: ClaudeSubagentRoster | undefined
-): AgentWorkflowAgentSnapshot[] | null {
+const MAX_LISTED_FILES = 256
+
+type RunAgentSidecar = {
+  id: string
+  meta: NonNullable<ReturnType<typeof readClaudeSidecarMeta>>
+}
+
+/** Sort key for a sidecar: when it was created (spawn order), falling back to its mtime. */
+function sidecarAge(path: string): number {
+  try {
+    const stat = statSync(path)
+    return stat.birthtimeMs > 0 ? stat.birthtimeMs : stat.mtimeMs
+  } catch {
+    return Number.MAX_SAFE_INTEGER
+  }
+}
+
+/** Oldest sidecar first, capped; null when the run directory cannot be listed. */
+function readRunSidecars(runDir: string): RunAgentSidecar[] | null {
   let names: string[]
   try {
     names = readdirSync(runDir)
@@ -41,19 +59,54 @@ function readRunAgents(
   const files = names
     .filter((name) => SIDECAR_FILE.test(name))
     .sort()
+    .slice(0, MAX_LISTED_FILES)
+    .map((name) => ({ name, age: sidecarAge(join(runDir, name)) }))
+    .sort((a, b) => a.age - b.age || (a.name < b.name ? -1 : 1))
     .slice(0, AGENT_STATUS_MAX_WORKFLOW_AGENTS)
-  const agents: AgentWorkflowAgentSnapshot[] = []
-  for (const file of files) {
-    const id = SIDECAR_FILE.exec(file)?.[1]
-    let meta: ReturnType<typeof readClaudeSidecarMeta>
+  const sidecars: RunAgentSidecar[] = []
+  for (const { name } of files) {
+    const id = SIDECAR_FILE.exec(name)?.[1]
     try {
-      meta = readClaudeSidecarMeta(join(runDir, file))
+      const meta = readClaudeSidecarMeta(join(runDir, name))
+      if (id !== undefined && meta !== null) {
+        sidecars.push({ id, meta })
+      }
     } catch {
       continue
     }
-    if (id === undefined || meta === null) {
-      continue
+  }
+  return sidecars
+}
+
+/** Declared phases win; otherwise titles come from the agents in first-seen order. */
+function deriveWorkflowPhases(workflow: TrackedClaudeWorkflow, sidecars: RunAgentSidecar[]): void {
+  if (workflow.phases.length > 0 && workflow.phasesDerived !== true) {
+    return
+  }
+  const titles = workflow.phases.map((phase) => phase.title)
+  for (const { meta } of sidecars) {
+    const title = meta.workflowPhase
+    if (
+      title !== undefined &&
+      !titles.includes(title) &&
+      titles.length < AGENT_STATUS_MAX_WORKFLOW_PHASES
+    ) {
+      titles.push(title)
     }
+  }
+  if (titles.length > workflow.phases.length) {
+    workflow.phases = titles.map((title) => ({ title }))
+    workflow.phasesDerived = true
+  }
+}
+
+function buildRunAgents(
+  workflow: TrackedClaudeWorkflow,
+  sidecars: RunAgentSidecar[],
+  roster: ClaudeSubagentRoster | undefined
+): AgentWorkflowAgentSnapshot[] {
+  deriveWorkflowPhases(workflow, sidecars)
+  return sidecars.map(({ id, meta }) => {
     const row = roster?.get(id)
     if (row !== undefined && row.state !== 'idle') {
       noteClaudeWorkflowAgentSeen(workflow, id)
@@ -63,15 +116,26 @@ function readRunAgents(
       meta.finished !== true &&
       (row?.state === 'working' || workflow.seenAgentIds?.has(id) !== true)
     const phaseIndex = workflow.phases.findIndex((phase) => phase.title === meta.workflowPhase)
-    agents.push({
+    return {
       id,
       label: meta.description ?? id,
       ...(phaseIndex !== -1 ? { phaseIndex } : {}),
       ...(meta.model !== undefined ? { model: meta.model } : {}),
-      state: running ? 'running' : 'done'
-    })
+      state: running ? ('running' as const) : ('done' as const)
+    }
+  })
+}
+
+/** SubagentStop: the agent is finished whether or not it is linked or listed yet. */
+export function markClaudeWorkflowAgentStopped(
+  workflow: TrackedClaudeWorkflow,
+  agentId: string
+): void {
+  noteClaudeWorkflowAgentSeen(workflow, agentId)
+  const agent = workflow.agents?.find((candidate) => candidate.id === agentId)
+  if (agent) {
+    agent.state = 'done'
   }
-  return agents
 }
 
 /** Rescans the run directory (throttled while running, once more when finished). Never throws. */
@@ -90,7 +154,8 @@ export function refreshClaudeWorkflowAgents(
     return
   }
   workflow.agentsScannedAt = now
-  const agents = readRunAgents(runDir, workflow, roster) ?? workflow.agents
+  const sidecars = readRunSidecars(runDir)
+  const agents = sidecars ? buildRunAgents(workflow, sidecars, roster) : workflow.agents
   if (finished) {
     workflow.agentsFinalScanned = true
     // A finished run has no running agents, whatever the sidecars say.

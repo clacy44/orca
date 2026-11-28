@@ -50,8 +50,13 @@ import {
   resolveClaudeSubagentSpawnDetails,
   type ClaudePendingSpawns
 } from './claude-subagent-spawn-details'
-import { noteClaudeWorkflowAgentSeen, refreshClaudeWorkflowAgents } from './claude-workflow-agents'
 import {
+  markClaudeWorkflowAgentStopped,
+  noteClaudeWorkflowAgentSeen,
+  refreshClaudeWorkflowAgents
+} from './claude-workflow-agents'
+import {
+  addClaudeWorkflowTombstones,
   foldClaudeBackgroundTasksIntoWorkflows,
   pruneFinishedClaudeWorkflows,
   recordClaudeWorkflowToolEvent,
@@ -166,6 +171,8 @@ export type HookListenerState = {
   claudePendingSpawnsByPaneKey: Map<string, ClaudePendingSpawns>
   /** The lead's Workflow tool calls per Claude pane. */
   claudeWorkflowsByPaneKey: Map<string, TrackedClaudeWorkflow[]>
+  /** Entry ids of pruned workflows, so a still-listed completed entry is not re-added. */
+  claudeWorkflowTombstonesByPaneKey: Map<string, Set<string>>
   /** Running non-agent background commands from the latest lead inventory, with first-seen times. */
   claudeBackgroundCommandsByPaneKey: Map<string, AgentBackgroundCommandSnapshot[]>
   /** Last state from the LEAD session's own events (subagent events carry agent_id, excluded), so a SubagentStop can re-emit pane status; `interrupted` persists so the eventual done still carries it. */
@@ -214,6 +221,7 @@ export function createHookListenerState(): HookListenerState {
     claudeSubagentRosterByPaneKey: new Map(),
     claudePendingSpawnsByPaneKey: new Map(),
     claudeWorkflowsByPaneKey: new Map(),
+    claudeWorkflowTombstonesByPaneKey: new Map(),
     claudeBackgroundCommandsByPaneKey: new Map(),
     claudeLeadStateByPaneKey: new Map(),
     claudeUnconfirmedRestoredStatusPaneKeys: new Set(),
@@ -248,6 +256,7 @@ export function clearPaneCacheState(state: HookListenerState, paneKey: string): 
 function clearClaudePaneDetailState(state: HookListenerState, paneKey: string): void {
   state.claudePendingSpawnsByPaneKey.delete(paneKey)
   state.claudeWorkflowsByPaneKey.delete(paneKey)
+  state.claudeWorkflowTombstonesByPaneKey.delete(paneKey)
   state.claudeBackgroundCommandsByPaneKey.delete(paneKey)
 }
 
@@ -291,6 +300,7 @@ export function movePaneCacheState(
   movePaneScopedMapEntries(state.claudeSubagentRosterByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedMapEntries(state.claudePendingSpawnsByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedMapEntries(state.claudeWorkflowsByPaneKey, fromPaneKey, toPaneKey)
+  movePaneScopedMapEntries(state.claudeWorkflowTombstonesByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedMapEntries(state.claudeBackgroundCommandsByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedMapEntries(state.claudeLeadStateByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedSetEntries(state.claudeUnconfirmedRestoredStatusPaneKeys, fromPaneKey, toPaneKey)
@@ -340,6 +350,7 @@ export function clearAllListenerCaches(state: HookListenerState): void {
   state.claudeSubagentRosterByPaneKey.clear()
   state.claudePendingSpawnsByPaneKey.clear()
   state.claudeWorkflowsByPaneKey.clear()
+  state.claudeWorkflowTombstonesByPaneKey.clear()
   state.claudeBackgroundCommandsByPaneKey.clear()
   state.claudeLeadStateByPaneKey.clear()
   state.claudeUnconfirmedRestoredStatusPaneKeys.clear()
@@ -2743,18 +2754,14 @@ function normalizeClaudeSubagentLifecycleEvent(
         const tracked = roster.get(agentId)
         const wasWorking = tracked?.state === 'working'
         linkedWorkflowId = tracked?.workflowId
-        if (wasWorking && linkedWorkflowId !== undefined) {
-          const linked = state.claudeWorkflowsByPaneKey
-            .get(paneKey)
-            ?.find((workflow) => workflow.id === linkedWorkflowId)
-          if (linked) {
-            noteClaudeWorkflowAgentSeen(linked, agentId)
-          }
-        }
         endedRuntimeChildWork = wasWorking && tracked.restoredFromSnapshot !== true
         // Why: one-shot stops are true finishes (row removed); teammate-shaped stops are turn ends on 2.1.21x — the row parks idle and a later SubagentStart revives it.
         stopClaudeSubagent(roster, agentId)
         endedChildWork = wasWorking && roster.get(agentId)?.state !== 'working'
+      }
+      // Why: the stop is authoritative for this agent in every run, linked or not, without waiting on a throttled scan.
+      for (const workflow of state.claudeWorkflowsByPaneKey.get(paneKey) ?? []) {
+        markClaudeWorkflowAgentStopped(workflow, agentId)
       }
       if (linkedWorkflowId !== undefined) {
         refreshClaudeWorkflowAgentsForPane(state, paneKey, hookPayload, linkedWorkflowId)
@@ -2947,7 +2954,16 @@ function recordClaudeToolDetail(
 /** Removes workflows that finished more than the retention window ago. */
 function pruneClaudeWorkflows(state: HookListenerState, paneKey: string): void {
   const workflows = state.claudeWorkflowsByPaneKey.get(paneKey)
-  if (workflows && pruneFinishedClaudeWorkflows(workflows, Date.now()) && workflows.length === 0) {
+  if (!workflows) {
+    return
+  }
+  const prunedIds = pruneFinishedClaudeWorkflows(workflows, Date.now())
+  if (prunedIds.length > 0) {
+    const tombstones = state.claudeWorkflowTombstonesByPaneKey.get(paneKey) ?? new Set()
+    addClaudeWorkflowTombstones(tombstones, prunedIds)
+    state.claudeWorkflowTombstonesByPaneKey.set(paneKey, tombstones)
+  }
+  if (workflows.length === 0) {
     state.claudeWorkflowsByPaneKey.delete(paneKey)
   }
 }
@@ -3021,7 +3037,10 @@ function foldClaudeWorkflowInventory(
     return
   }
   const workflows = state.claudeWorkflowsByPaneKey.get(paneKey) ?? []
-  foldClaudeBackgroundTasksIntoWorkflows(workflows, tasks, Date.now(), { authoritativeAbsence })
+  foldClaudeBackgroundTasksIntoWorkflows(workflows, tasks, Date.now(), {
+    authoritativeAbsence,
+    tombstones: state.claudeWorkflowTombstonesByPaneKey.get(paneKey)
+  })
   if (workflows.length > 0) {
     state.claudeWorkflowsByPaneKey.set(paneKey, workflows)
   }

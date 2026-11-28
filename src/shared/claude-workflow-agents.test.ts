@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   CLAUDE_WORKFLOW_AGENT_SCAN_INTERVAL_MS,
+  markClaudeWorkflowAgentStopped,
   noteClaudeWorkflowAgentSeen,
   refreshClaudeWorkflowAgents
 } from './claude-workflow-agents'
@@ -153,7 +154,7 @@ describe('refreshClaudeWorkflowAgents', () => {
     writeFileSync(join(runDir, 'other.meta.json'), '{"description":"x"}')
     const w = workflow()
     refreshClaudeWorkflowAgents(w, transcriptPath, undefined, 1000)
-    expect(w.agents?.map((a) => a.id)).toEqual(['nolabel', 'ok'])
+    expect(w.agents?.map((a) => a.id).sort()).toEqual(['nolabel', 'ok'])
     expect(w.agents?.find((a) => a.id === 'nolabel')?.label).toBe('nolabel')
   })
 
@@ -164,5 +165,95 @@ describe('refreshClaudeWorkflowAgents', () => {
     const w = workflow()
     refreshClaudeWorkflowAgents(w, transcriptPath, undefined, 1000)
     expect(w.agents).toHaveLength(32)
+  })
+})
+
+describe('markClaudeWorkflowAgentStopped', () => {
+  it('marks the agent done in memory and records it as seen', () => {
+    const w = workflow({
+      agents: [
+        { id: 'a1', label: 'x', state: 'running' },
+        { id: 'a2', label: 'y', state: 'running' }
+      ]
+    })
+    markClaudeWorkflowAgentStopped(w, 'a1')
+    expect(w.agents?.map((a) => a.state)).toEqual(['done', 'running'])
+    expect(w.seenAgentIds?.has('a1')).toBe(true)
+  })
+
+  it('keeps the seen set bounded, dropping the oldest ids', () => {
+    const w = workflow()
+    for (let i = 0; i < 200; i++) {
+      noteClaudeWorkflowAgentSeen(w, `x${i}`)
+    }
+    expect(w.seenAgentIds?.size).toBe(64)
+    expect(w.seenAgentIds?.has('x199')).toBe(true)
+    expect(w.seenAgentIds?.has('x0')).toBe(false)
+  })
+
+  it('records an agent that is not in the list yet, so the next scan reads it as done', () => {
+    sidecar('a9', { description: 'late' })
+    const w = workflow()
+    markClaudeWorkflowAgentStopped(w, 'a9')
+    expect(w.agents).toBeUndefined()
+    refreshClaudeWorkflowAgents(w, transcriptPath, undefined, 1000)
+    expect(w.agents?.[0]).toMatchObject({ id: 'a9', state: 'done' })
+  })
+})
+
+describe('derived workflow phases', () => {
+  // Sidecars are ordered by creation time; space the writes past the filesystem clock tick.
+  function ordered(
+    agentId: string,
+    phase: string | undefined,
+    extra: Record<string, unknown> = {}
+  ) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 15)
+    sidecar(agentId, { description: agentId, ...(phase ? { workflowPhase: phase } : {}), ...extra })
+  }
+  it('derives phase titles from the agents when none were declared', () => {
+    ordered('z1', 'Plan')
+    ordered('a2', 'Build')
+    ordered('m3', 'Plan')
+    ordered('b4', undefined)
+    const w = workflow({ phases: [] })
+    refreshClaudeWorkflowAgents(w, transcriptPath, undefined, 1000)
+    expect(w.phases).toEqual([{ title: 'Plan' }, { title: 'Build' }])
+    expect(w.agents?.map((a) => [a.id, a.phaseIndex])).toEqual([
+      ['z1', 0],
+      ['a2', 1],
+      ['m3', 0],
+      ['b4', undefined]
+    ])
+  })
+
+  it('appends new phases on later scans and keeps earlier indexes', () => {
+    ordered('a1', 'Plan')
+    const w = workflow({ phases: [] })
+    refreshClaudeWorkflowAgents(w, transcriptPath, undefined, 1000)
+    ordered('a2', 'Ship')
+    ordered('a3', 'Build')
+    refreshClaudeWorkflowAgents(w, transcriptPath, undefined, 10_000)
+    expect(w.phases.map((p) => p.title)).toEqual(['Plan', 'Ship', 'Build'])
+    expect(w.agents?.map((a) => a.phaseIndex)).toEqual([0, 1, 2])
+  })
+
+  it('lets declared phases win and never adds to them', () => {
+    ordered('a1', 'Build')
+    ordered('a2', 'Surprise')
+    const w = workflow({ phases: [{ title: 'Plan' }, { title: 'Build' }] })
+    refreshClaudeWorkflowAgents(w, transcriptPath, undefined, 1000)
+    expect(w.phases).toEqual([{ title: 'Plan' }, { title: 'Build' }])
+    expect(w.agents?.map((a) => a.phaseIndex)).toEqual([1, undefined])
+  })
+
+  it('caps derived phases at twelve', () => {
+    for (let i = 0; i < 15; i++) {
+      ordered(`a${String(i).padStart(2, '0')}`, `Phase ${i}`)
+    }
+    const w = workflow({ phases: [] })
+    refreshClaudeWorkflowAgents(w, transcriptPath, undefined, 1000)
+    expect(w.phases).toHaveLength(12)
+    expect(w.agents?.at(-1)?.phaseIndex).toBeUndefined()
   })
 })

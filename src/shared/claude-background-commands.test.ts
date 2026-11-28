@@ -69,6 +69,38 @@ describe('readClaudeBackgroundCommands', () => {
     ])
   })
 
+  it('redacts secrets from the command and from a label that is the command', () => {
+    const [bare] =
+      readClaudeBackgroundCommands({
+        background_tasks: [
+          { id: 'b1', type: 'shell', status: 'running', command: 'GITHUB_TOKEN=ghp_x npm publish' }
+        ]
+      }) ?? []
+    expect(bare.command).toBe('GITHUB_TOKEN=… npm publish')
+    expect(bare.label).toBe('GITHUB_TOKEN=… npm publish')
+    const [curl] =
+      readClaudeBackgroundCommands({
+        background_tasks: [
+          {
+            id: 'b2',
+            type: 'shell',
+            status: 'running',
+            description: 'Fetch it',
+            command: 'curl --token abc https://x'
+          }
+        ]
+      }) ?? []
+    expect(curl.command).not.toContain('abc')
+    expect(curl.label).toBe('Fetch it')
+    const [plain] =
+      readClaudeBackgroundCommands({
+        background_tasks: [
+          { id: 'b3', type: 'shell', status: 'running', command: 'FARM_DB=replset bash farm.sh' }
+        ]
+      }) ?? []
+    expect(plain.command).toBe('FARM_DB=replset bash farm.sh')
+  })
+
   it('caps the list', () => {
     const tasks = Array.from({ length: AGENT_STATUS_MAX_BACKGROUND_COMMANDS + 5 }, (_, i) => ({
       ...RUNNING_SHELL,

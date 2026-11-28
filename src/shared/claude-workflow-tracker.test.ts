@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
+  addClaudeWorkflowTombstones,
   CLAUDE_FINISHED_WORKFLOW_TTL_MS,
+  CLAUDE_WORKFLOW_TOMBSTONES_MAX,
   foldClaudeBackgroundTasksIntoWorkflows,
   pruneFinishedClaudeWorkflows,
   parseWorkflowScriptMeta,
@@ -404,7 +406,15 @@ describe('workflow task descriptions', () => {
 
 describe('pruneFinishedClaudeWorkflows', () => {
   const finished = (id: string, state: 'done' | 'failed', endedAt: number | undefined) =>
-    ({ id, name: id, phases: [], state, startedAt: 0, endedAt }) as TrackedClaudeWorkflow
+    ({
+      id,
+      name: id,
+      phases: [],
+      state,
+      startedAt: 0,
+      endedAt,
+      entryId: `e-${id}`
+    }) as TrackedClaudeWorkflow
 
   it('removes done and failed workflows older than the retention window', () => {
     const now = 10_000_000
@@ -415,14 +425,17 @@ describe('pruneFinishedClaudeWorkflows', () => {
       finished('recent', 'done', now - 1000),
       { id: 'running', name: 'r', phases: [], state: 'running', startedAt: 0 }
     ]
-    expect(pruneFinishedClaudeWorkflows(workflows, now)).toBe(true)
+    expect(pruneFinishedClaudeWorkflows(workflows, now).sort()).toEqual([
+      'e-old-done',
+      'e-old-failed'
+    ])
     expect(workflows.map((w) => w.id)).toEqual(['edge', 'recent', 'running'])
-    expect(pruneFinishedClaudeWorkflows(workflows, now)).toBe(false)
+    expect(pruneFinishedClaudeWorkflows(workflows, now)).toEqual([])
   })
 
   it('starts the clock for a finished workflow that has no endedAt', () => {
     const workflows = [finished('x', 'done', undefined)]
-    pruneFinishedClaudeWorkflows(workflows, 100)
+    expect(pruneFinishedClaudeWorkflows(workflows, 100)).toEqual([])
     expect(workflows[0].endedAt).toBe(100)
     pruneFinishedClaudeWorkflows(workflows, 100 + CLAUDE_FINISHED_WORKFLOW_TTL_MS + 1)
     expect(workflows).toEqual([])
@@ -442,5 +455,45 @@ describe('pruneFinishedClaudeWorkflows', () => {
       ['done', 9],
       ['failed', 7]
     ])
+  })
+})
+
+describe('pruned workflow tombstones', () => {
+  it('returns task ids as well as entry ids of pruned workflows', () => {
+    const workflows = [
+      {
+        id: 'w',
+        name: 'w',
+        phases: [],
+        state: 'done',
+        startedAt: 0,
+        endedAt: 0,
+        taskId: 't1',
+        entryId: 'e1'
+      },
+      { id: 'x', name: 'x', phases: [], state: 'failed', startedAt: 0, endedAt: 0 }
+    ] as TrackedClaudeWorkflow[]
+    expect(pruneFinishedClaudeWorkflows(workflows, CLAUDE_FINISHED_WORKFLOW_TTL_MS + 1)).toEqual([
+      't1',
+      'e1'
+    ])
+  })
+
+  it('keeps at most the newest tombstones', () => {
+    const tombstones = new Set<string>()
+    const ids = Array.from({ length: CLAUDE_WORKFLOW_TOMBSTONES_MAX + 3 }, (_, i) => `e${i}`)
+    addClaudeWorkflowTombstones(tombstones, ids)
+    expect(tombstones.size).toBe(CLAUDE_WORKFLOW_TOMBSTONES_MAX)
+    expect(tombstones.has('e0')).toBe(false)
+    expect(tombstones.has('e34')).toBe(true)
+  })
+
+  it('does not re-add an unmatched entry whose id is tombstoned', () => {
+    const entry = { id: 'e1', type: 'workflow', status: 'completed', name: 'ship' }
+    const workflows: TrackedClaudeWorkflow[] = []
+    foldClaudeBackgroundTasksIntoWorkflows(workflows, [entry], 5, { tombstones: new Set(['e1']) })
+    expect(workflows).toEqual([])
+    foldClaudeBackgroundTasksIntoWorkflows(workflows, [entry], 6, { tombstones: new Set(['x']) })
+    expect(workflows).toHaveLength(1)
   })
 })
