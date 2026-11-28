@@ -30,21 +30,28 @@ export type ChairWorkflowGroupModel = {
   name: string
   /** "4 running, 3 done" with zero parts omitted. */
   countText: string
+  /** Runs of this group with a live child waiting on the user. */
+  needsYou: number
   runs: ChairWorkflowRunModel[]
   finished: ChairFinishedRunModel[]
   finishedLabel: string
 }
 
 const MAX_LABELLED_AGENTS = 2
+const FINISHED_RUN_WINDOW_MS = 15 * 60_000
 
 function runLabel(workflow: AgentWorkflowSnapshot, agents: readonly RunAgent[]): string {
-  const running = agents.filter((agent) => agent.state === 'running')
+  const running = agents.filter((agent) => agent.state === 'running' && agent.label.length > 0)
   if (running.length > 0) {
     const shown = running.slice(0, MAX_LABELLED_AGENTS).map((agent) => agent.label)
     const extra = running.length - shown.length
     return extra > 0 ? `${shown.join(', ')} +${extra}` : shown.join(', ')
   }
-  return agents.at(-1)?.label || clean(workflow.taskDescription) || 'Starting'
+  return (
+    agents.findLast((agent) => agent.label.length > 0)?.label ||
+    clean(workflow.taskDescription) ||
+    'Starting'
+  )
 }
 
 type RunAgent = Pick<AgentWorkflowAgentSnapshot, 'label' | 'state' | 'phaseIndex'>
@@ -55,7 +62,7 @@ function runAgents(
   snapshotsById: ReadonlyMap<string, AgentSubagentSnapshot>,
   now: number
 ): RunAgent[] {
-  if (workflow.agents) {
+  if (workflow.agents?.length) {
     return workflow.agents.map((agent) => ({
       label: clean(agent.label),
       state: agent.state,
@@ -99,12 +106,21 @@ export function buildWorkflowGroups(args: {
   for (const workflow of workflows) {
     byName.set(workflow.name, [...(byName.get(workflow.name) ?? []), workflow])
   }
+  const earliestStart = new Map(
+    [...byName.entries()].map(([name, members]) => [
+      name,
+      Math.min(...members.map((w) => w.startedAt))
+    ])
+  )
   const groups = [...byName.entries()].map(([name, members]): ChairWorkflowGroupModel => {
     const live = members
       .filter((w) => w.state === 'running')
       .sort((a, b) => a.startedAt - b.startedAt)
     const ended = members
-      .filter((w) => w.state !== 'running')
+      // Why: the data layer prunes only on the next lead event, so a quiet chair can still hold older runs.
+      .filter(
+        (w) => w.state !== 'running' && now - (w.endedAt ?? w.startedAt) <= FINISHED_RUN_WINDOW_MS
+      )
       .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt))
     const runs = live.map((workflow): ChairWorkflowRunModel => {
       const linked = linkedByWorkflowId.get(workflow.id) ?? []
@@ -134,14 +150,24 @@ export function buildWorkflowGroups(args: {
     const failedCount = finished.filter((run) => run.failed).length
     return {
       name,
+      needsYou: runs.filter((run) => run.needsYou).length,
       countText: countText(runs.length, finished.length - failedCount, failedCount),
       runs,
       finished,
       finishedLabel: `${finished.length} finished ${FINISHED_RUN_WINDOW_LABEL}`
     }
   })
-  // Why: groups with live runs first, then by name's first appearance (Map order is stable).
-  return groups.sort((a, b) => Number(b.runs.length > 0) - Number(a.runs.length > 0))
+  // Why: live groups first, then oldest start, then name, so groups keep their place as snapshot order changes.
+  const startOf = (group: ChairWorkflowGroupModel): number =>
+    earliestStart.get(group.name) ?? Number.MAX_SAFE_INTEGER
+  return groups
+    .filter((group) => group.runs.length > 0 || group.finished.length > 0)
+    .sort(
+      (a, b) =>
+        Number(b.runs.length > 0) - Number(a.runs.length > 0) ||
+        startOf(a) - startOf(b) ||
+        a.name.localeCompare(b.name)
+    )
 }
 
 export function countRunningRuns(groups: readonly ChairWorkflowGroupModel[]): number {

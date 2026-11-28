@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import { AgentStateDot } from '@/components/AgentStateDot'
 import { cn } from '@/lib/utils'
 import { stopActivationKeyPropagation } from './chair-block-key-handling'
+import { needsYouLabel } from './chair-block-summary'
 import type { ChairFinishedRunModel, ChairWorkflowGroupModel } from './workflow-group-model'
 import type { WorkflowRailTickState, WorkflowRailTone } from './workflow-rail-model'
 
@@ -99,6 +100,12 @@ export function ChairWorkflowGroup({
         </span>
         <span className="truncate text-workflow-accent">{group.name}</span>
         <span className="flex items-center gap-1.5 text-muted-foreground">
+          {group.needsYou > 0 && (
+            <span className="flex items-center gap-1 text-agent-question-text" data-group-needs-you>
+              <AgentStateDot state="waiting" size="sm" />
+              {needsYouLabel(group.needsYou)}
+            </span>
+          )}
           {group.countText}
           <ChevronRight
             className={cn('size-3 transition-transform duration-150', expanded && 'rotate-90')}

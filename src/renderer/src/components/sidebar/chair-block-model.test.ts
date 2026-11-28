@@ -424,6 +424,56 @@ describe('buildChairBlockModel workflow groups', () => {
     )
   })
 
+  it('counts runs with a waiting linked child on the group', () => {
+    const model = build({ workflows: [seatsRun('r1'), seatsRun('r2')] }, [
+      snapshot('w1', { state: 'waiting', workflowId: 'r1', phaseIndex: 0 })
+    ])
+    expect(model.workflowGroups[0].needsYou).toBe(1)
+    expect(build({ workflows: [seatsRun('r1')] }).workflowGroups[0].needsYou).toBe(0)
+  })
+
+  it('omits finished runs older than 15 minutes, and a group with nothing left', () => {
+    const old = (id: string, name = 'engine-chair-seats') =>
+      seatsRun(id, { name, state: 'done', endedAt: NOW - 20 * MIN })
+    const fresh = seatsRun('fresh', { state: 'done', endedAt: NOW - 14 * MIN })
+    const model = build({
+      workflows: [old('old'), fresh, old('gone', 'stale-flow')]
+    })
+    expect(model.workflowGroups.map((g) => g.name)).toEqual(['engine-chair-seats'])
+    expect(model.workflowGroups[0].finished.map((r) => r.id)).toEqual(['fresh'])
+    expect(model.workflowGroups[0].finishedLabel).toBe('1 finished in the last 15 minutes')
+    expect(model.summary).toBe('1 workflow finished')
+    expect(build({ workflows: [old('only')] }).summary).toBe('')
+  })
+
+  it('falls back to roster children when the run directory lists no agents yet', () => {
+    const model = build({ workflows: [seatsRun('r1', { agents: [] })] }, [
+      snapshot('a1', { workflowId: 'r1', phaseIndex: 0, description: 'roster-seat' })
+    ])
+    expect(model.workflowGroups[0].runs[0].label).toBe('roster-seat')
+    expect(model.workflowGroups[0].runs[0].rail.ticks).toHaveLength(1)
+  })
+
+  it('ignores blank agent labels when labelling a run', () => {
+    const labelOf = (agents: ReturnType<typeof seat>[], taskDescription?: string) =>
+      build({ workflows: [seatsRun('r1', { agents, taskDescription })] }).workflowGroups[0].runs[0]
+        .label
+    expect(labelOf([seat('  ', 'running'), seat('real', 'running')])).toBe('real')
+    expect(labelOf([seat('a', 'done'), seat('', 'done')])).toBe('a')
+    expect(labelOf([seat('', 'running')], 'Per-run title')).toBe('Per-run title')
+  })
+
+  it('orders groups by earliest start then name, whatever the snapshot order', () => {
+    const named = (id: string, name: string, startedAt: number) => workflow(id, { name, startedAt })
+    const a = named('1', 'beta', NOW - 5 * MIN)
+    const b = named('2', 'alpha', NOW - 5 * MIN)
+    const c = named('3', 'zeta', NOW - 9 * MIN)
+    const names = (workflows: AgentWorkflowSnapshot[]) =>
+      build({ workflows }).workflowGroups.map((g) => g.name)
+    expect(names([a, b, c])).toEqual(['zeta', 'alpha', 'beta'])
+    expect(names([c, b, a])).toEqual(['zeta', 'alpha', 'beta'])
+  })
+
   it('never exposes a workflow description', () => {
     const model = build({ workflows: [seatsRun('r1', { taskDescription: 'Per-run title' })] })
     expect(JSON.stringify(model)).not.toContain('Seats of the engine chair')

@@ -351,6 +351,29 @@ describe('ChairBlock', () => {
     expect(done).toHaveAttribute('data-finished-run', 'done')
   })
 
+  it('shows a waiting run on the group header while the group is closed', () => {
+    const chair = makeChair({
+      subagents: [
+        {
+          id: 'wf-a',
+          state: 'waiting',
+          startedAt: NOW - 2 * MIN,
+          description: 'design-int64-a',
+          workflowId: 'wf-1',
+          phaseIndex: 0
+        }
+      ]
+    })
+    render(<Harness chair={chair} initialOpen={[`chair:${CHAIR_KEY}`]} />)
+
+    const header = screen.getByRole('button', { name: /engine-owner-lines-designs/ })
+    expect(header).toHaveAttribute('aria-expanded', 'false')
+    expect(header).toHaveTextContent('1 needs you')
+    expect(within(header).getByLabelText('Waiting for input')).toBeInTheDocument()
+    expect(header.querySelector('[data-group-needs-you]')).toHaveClass('text-agent-question-text')
+    expect(header).toHaveAccessibleName(/1 needs you/)
+  })
+
   it('focuses the chair pane when a run row is clicked', async () => {
     const user = userEvent.setup()
     const onActivateAgent = vi.fn()
