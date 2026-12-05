@@ -17,6 +17,7 @@ import './spend-v3-synthetic-cases.mjs';
 import './spend-v3-peaks-cases.mjs';
 import './spend-v3-agent-cases.mjs';
 import './spend-v3-brief-cases.mjs';
+import './spend-v4-meta-cases.mjs';
 // Gate-1 repair cases.
 import './spend-repair-cases.mjs';
 

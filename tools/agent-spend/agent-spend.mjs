@@ -16,6 +16,7 @@ import {
 } from './spend-insights.mjs';
 import { render, renderBrief } from './spend-render.mjs';
 import { transcriptV3, v3SessionFields, v3Sections } from './spend-v3-collect.mjs';
+import { transcriptMeta, dedupeMeta } from './spend-compaction-meta.mjs';
 import { parseMultipliers } from './spend-sensitivity.mjs';
 
 export { DEFAULT_PRICES, defaultRoots, discover, stats, parseSince, render, renderBrief };
@@ -56,8 +57,10 @@ export async function analyze({ roots: rawRoots, since = '30d', sessions = [], p
     }
     const ins = transcriptInsights({ raw, calls, placed, prices, tools: r.tools });
     const v3 = transcriptV3({ kind: t.kind, runId: t.runId, raw, calls, placed, synth, so: r.structuredOutput, prices });
-    trs.push({ ...t, calls, st: stats(calls, r.compactions, prices, synth.length), ins, v3 });
+    const cmeta = transcriptMeta(raw, r.boundaries);
+    trs.push({ ...t, calls, st: stats(calls, r.compactions, prices, synth.length), ins, v3, cmeta });
   }
+  dedupeMeta(trs);
   const all = trs.flatMap((t) => t.calls);
   const total = stats(all, sum(trs, (t) => t.st.compactions), prices, sum(trs, (t) => t.st.syntheticLines));
   const shareMap = new Map(); // a Map: model names come from transcripts and may be '__proto__'

@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import readline from 'node:readline';
 import { num } from './spend-stats.mjs';
+import { isBoundary, parseBoundary } from './spend-compaction-meta.mjs';
 
 // JS string length (UTF-16 units), not encoded bytes: cheap and proportional.
 export function resultLength(content) {
@@ -72,7 +73,7 @@ async function readInto(file, sinceMs, seenToolIds, seenUseIds, seenCompacts, tr
   const synthNoId = [];
   const idName = new Map();
   const tools = new Map();
-  const compactTs = [];
+  const compactTs = [], boundaries = [];
   const thinkIds = new Set();
   let compactions = 0, structuredOutput = 0;
   const rl = readline.createInterface({ input: fs.createReadStream(file), crlfDelay: Infinity });
@@ -80,11 +81,23 @@ async function readInto(file, sinceMs, seenToolIds, seenUseIds, seenCompacts, tr
     const hasUsage = line.includes('"usage"');
     const hasCompact = line.includes('isCompactSummary');
     const hasTool = line.includes('tool_result') || line.includes('tool_use');
-    if (!hasUsage && !hasCompact && !hasTool) continue;
+    const hasBoundary = line.includes('compact_boundary');
+    if (!hasUsage && !hasCompact && !hasTool && !hasBoundary) continue;
     let o;
     try { o = JSON.parse(line); } catch { continue; }
     if (!o || typeof o !== 'object') continue;
     const ts = typeof o.timestamp === 'string' ? Date.parse(o.timestamp) : NaN;
+    if (hasBoundary && isBoundary(o)) {
+      // Not deduped here: analyze() dedupes after the join to the next call, so a resumed copy cannot steal the boundary
+      // from the copy that has the call after it. keys: uuid and timestamp, the same OR rule the summary lines use.
+      if (isNaN(ts) || ts >= sinceMs) {
+        const keys = [];
+        if (typeof o.uuid === 'string') keys.push('b:' + o.uuid);
+        if (typeof o.timestamp === 'string') keys.push('bt:' + o.timestamp);
+        boundaries.push({ ...parseBoundary(o, ts, enumOrNull(o.version)), keys });
+      }
+      continue;
+    }
     const m = o.message;
     const u = m && typeof m === 'object' ? m.usage : null;
     if (u && typeof u === 'object') {
@@ -131,5 +144,5 @@ async function readInto(file, sinceMs, seenToolIds, seenUseIds, seenCompacts, tr
     else { r.hasThinking = thinkIds.has(r.id); calls.push(r); }
   }
   compactTs.sort((a, b) => a - b);
-  return { calls, synthetic, compactions, compactTs, tools, structuredOutput };
+  return { calls, synthetic, compactions, compactTs, boundaries, tools, structuredOutput };
 }

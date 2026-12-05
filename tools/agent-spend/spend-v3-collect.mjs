@@ -7,6 +7,7 @@ import { peakReport } from './spend-peaks.mjs';
 import { thinkingReport } from './spend-thinking-output.mjs';
 import { firstCallFacts, siblingCacheReport } from './spend-sibling-cache.mjs';
 import { structuredOutputReport } from './spend-structured-output.mjs';
+import { compactionMetaReport } from './spend-compaction-meta.mjs';
 import { priceSensitivity } from './spend-sensitivity.mjs';
 import { isActive } from './spend-stats.mjs';
 import { METER_VERSION, V3_ITEMS, NOT_MEASURABLE } from './spend-v3-scope.mjs';
@@ -38,6 +39,7 @@ export function v3Sections({ trs, prices, roots, used, workflows, machineCost, r
     census: { ...rootTotals(trs, roots, used), ...censusRollup(mains) },
     chairWrites: finishWrites(writes),
     compactionAnatomy: anatomySummary(mains.flatMap((t) => t.v3.anatomy)),
+    compactionMeta: compactionMetaReport(trs),
     syntheticActivity: syntheticRollup(mains),
     peaks: peakReport(trs, prices, workflows, machineCost),
     thinking: thinkingReport(trs),

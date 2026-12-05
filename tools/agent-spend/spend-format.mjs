@@ -1,5 +1,5 @@
 // Number and table formatting shared by the agent-spend renderers.
-export const fmtN = (n) => (n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(Math.round(n)));
+export const fmtN = (n) => (n < 0 ? '-' + fmtN(-n) : n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(1) + 'k' : String(Math.round(n)));
 export const fmtP = (x) => (x * 100).toFixed(1) + '%';
 export const fmtC = (x) => '$' + x.toFixed(2);
 export const short = (s, n) => (s.length > n ? s.slice(0, n - 1) + '~' : s);

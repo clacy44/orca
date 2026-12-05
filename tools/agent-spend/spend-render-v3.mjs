@@ -1,6 +1,7 @@
 // Text sections J-R and the two --brief lines for meter v3. Reads only the report object, so it also renders from --json.
 import { COLD_CAUSES } from './spend-insights.mjs';
 import { AFTER_CATEGORIES } from './spend-synthetic-lines.mjs';
+import { metaSection, metaBriefLine } from './spend-render-meta.mjs';
 import { fmtN, fmtP, fmtC, short, table } from './spend-format.mjs';
 
 const topKey = (o) => Object.entries(o).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0];
@@ -48,6 +49,7 @@ function anatomySection(r) {
   for (const s of r.mainSessions) for (const e of s.compactionAnatomy) rows.push([short(s.project, 28), s.sessionId.slice(0, 8), e.ts.slice(0, 16), e.preContext === null ? '-' : fmtN(e.preContext), e.postContext === null ? '-' : fmtN(e.postContext), e.version ?? '-', e.versionsThatDay.join('/') || '-']);
   o.push(`per chair (first ${ROW_CAP} of ${rows.length}; all in --json):`);
   o.push(table(['project', 'session', 'at (UTC)', 'pre ctx', 'post ctx', 'version', 'versions that day'], rows.slice(0, ROW_CAP)));
+  o.push(...metaSection(r));
   return o;
 }
 
@@ -131,5 +133,5 @@ export function v3BriefLines(r) {
   const census = `census: ${c.roots.length} roots (lanes ${fmtP(c.lanesDelta.costShare)} of cost), ${c.chairs} chairs, ver ${range}, entry ${ent ? ent[0] + ' ' + fmtP(ent[1] / entTotal) : '-'}, compactions ${a.compactions} pre med ${fmtN(a.medianPre)} post med ${fmtN(a.medianPost)}`;
   const d = p.runDistribution;
   const peaks = `peaks: top hour ${h ? h.start.slice(0, 13) + 'Z ' + fmtC(h.cost) + ' ' + fmtN(h.tokens) + ' ' + h.activeTranscripts + 'tr' : 'n/a'}; max concurrent subagents ${p.peakConcurrentSubagents.peak}; runs p99 ${d.agentsPerRun.p99} agents ${fmtC(d.costPerRun.p99)}, max ${fmtC(d.costPerRun.max)}`;
-  return [census, peaks];
+  return [census, ...(r.compactionMeta ? [metaBriefLine(r.compactionMeta)] : []), peaks];
 }
