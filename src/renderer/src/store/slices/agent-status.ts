@@ -4,6 +4,7 @@ import type { AppState } from '../types'
 import {
   AGENT_STATUS_STALE_AFTER_MS,
   AGENT_STATE_HISTORY_MAX,
+  agentContextEqual,
   agentSubagentsEqual,
   type AgentStateHistoryEntry,
   type AgentStatusEntry,
@@ -2132,6 +2133,14 @@ export const createAgentStatusSlice: StateCreator<AppState, [], [], AgentStatusS
             : undefined) ??
           matchedRegistryLaunchConfig ??
           matchedSleepingLaunchConfig
+        // Why: the main process clears its cached context at SessionStart, so a session boundary or a new provider session must not bring the old size back.
+        const carryContext =
+          existing?.agentType === identity.agentType &&
+          !providerSessionChanged &&
+          payload.sessionBoundary !== true
+        const contextSnapshot = agentContextEqual(existing?.context, payload.context)
+          ? existing?.context
+          : (payload.context ?? (carryContext ? existing?.context : undefined))
         const entry: AgentStatusEntry = {
           state: payload.state,
           prompt: payload.prompt,
@@ -2179,6 +2188,8 @@ export const createAgentStatusSlice: StateCreator<AppState, [], [], AgentStatusS
           )
             ? existing?.backgroundCommands
             : payload.backgroundCommands,
+          // Why: reuse the prior object when unchanged, and keep it across payloads that omit it (OSC pings, inferred transitions) so the header does not flicker.
+          ...(contextSnapshot ? { context: contextSnapshot } : {}),
           ...(providerSession ? { providerSession } : {}),
           ...(promptInteractionKey ? { promptInteractionKey } : {}),
           ...(payload.restoredUnconfirmed ? { restoredUnconfirmed: true } : {}),
@@ -2248,6 +2259,7 @@ export const createAgentStatusSlice: StateCreator<AppState, [], [], AgentStatusS
             entry.orchestration !== existing.orchestration ||
             entry.subagents !== existing.subagents ||
             entry.workflows !== existing.workflows ||
+            entry.context !== existing.context ||
             entry.backgroundCommands !== existing.backgroundCommands ||
             entry.providerSession !== existing.providerSession ||
             entry.interrupted !== existing.interrupted)

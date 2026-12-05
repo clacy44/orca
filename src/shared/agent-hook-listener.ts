@@ -44,6 +44,7 @@ import {
   readClaudeBackgroundCommands
 } from './claude-background-task-inventory'
 import type { AgentBackgroundCommandSnapshot } from './agent-status-workflows'
+import type { AgentContextSnapshot } from './agent-status-context'
 import {
   recordClaudeAgentToolSpawn,
   resolveClaudeSubagentMetaDetails,
@@ -176,6 +177,8 @@ export type HookListenerState = {
   claudeWorkflowTombstonesByPaneKey: Map<string, Set<string>>
   /** Running non-agent background commands from the latest lead inventory, with first-seen times. */
   claudeBackgroundCommandsByPaneKey: Map<string, AgentBackgroundCommandSnapshot[]>
+  /** Latest statusline context size per Claude pane; rides the next hook-driven status emission. Local panes only. */
+  claudeContextByPaneKey: Map<string, AgentContextSnapshot>
   /** Last state from the LEAD session's own events (subagent events carry agent_id, excluded), so a SubagentStop can re-emit pane status; `interrupted` persists so the eventual done still carries it. */
   claudeLeadStateByPaneKey: Map<string, ClaudeLeadTurnState>
   /** One-normalization provenance marker for a status backed only by restored child state. */
@@ -224,6 +227,7 @@ export function createHookListenerState(): HookListenerState {
     claudeWorkflowsByPaneKey: new Map(),
     claudeWorkflowTombstonesByPaneKey: new Map(),
     claudeBackgroundCommandsByPaneKey: new Map(),
+    claudeContextByPaneKey: new Map(),
     claudeLeadStateByPaneKey: new Map(),
     claudeUnconfirmedRestoredStatusPaneKeys: new Set(),
     claudeRunningNonAgentTaskPaneKeys: new Set(),
@@ -243,6 +247,7 @@ export function clearPaneCacheState(state: HookListenerState, paneKey: string): 
   deletePaneScopedSetEntry(state.ampCompletedCacheKeys, paneKey)
   state.claudeSubagentRosterByPaneKey.delete(paneKey)
   clearClaudePaneDetailState(state, paneKey)
+  state.claudeContextByPaneKey.delete(paneKey)
   state.claudeLeadStateByPaneKey.delete(paneKey)
   state.claudeUnconfirmedRestoredStatusPaneKeys.delete(paneKey)
   state.claudeRunningNonAgentTaskPaneKeys.delete(paneKey)
@@ -303,6 +308,7 @@ export function movePaneCacheState(
   movePaneScopedMapEntries(state.claudeWorkflowsByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedMapEntries(state.claudeWorkflowTombstonesByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedMapEntries(state.claudeBackgroundCommandsByPaneKey, fromPaneKey, toPaneKey)
+  movePaneScopedMapEntries(state.claudeContextByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedMapEntries(state.claudeLeadStateByPaneKey, fromPaneKey, toPaneKey)
   movePaneScopedSetEntries(state.claudeUnconfirmedRestoredStatusPaneKeys, fromPaneKey, toPaneKey)
   movePaneScopedSetEntries(state.claudeRunningNonAgentTaskPaneKeys, fromPaneKey, toPaneKey)
@@ -353,6 +359,7 @@ export function clearAllListenerCaches(state: HookListenerState): void {
   state.claudeWorkflowsByPaneKey.clear()
   state.claudeWorkflowTombstonesByPaneKey.clear()
   state.claudeBackgroundCommandsByPaneKey.clear()
+  state.claudeContextByPaneKey.clear()
   state.claudeLeadStateByPaneKey.clear()
   state.claudeUnconfirmedRestoredStatusPaneKeys.clear()
   state.claudeRunningNonAgentTaskPaneKeys.clear()
@@ -3119,6 +3126,7 @@ function normalizeClaudeEvent(
     // fresh session's idle row back up to 'working' (same reset Codex does on SessionStart).
     state.claudeSubagentRosterByPaneKey.delete(paneKey)
     clearClaudePaneDetailState(state, paneKey)
+    state.claudeContextByPaneKey.delete(paneKey)
     state.claudeRunningNonAgentTaskPaneKeys.delete(paneKey)
     state.claudeActiveSessionCronPaneKeys.delete(paneKey)
     state.claudeBackgroundInventoryObservedPaneKeys.delete(paneKey)
@@ -3376,7 +3384,8 @@ function buildClaudeStatusPayload(
     sessionBoundary: options.sessionBoundary,
     subagents: claudeRosterToSnapshots(state.claudeSubagentRosterByPaneKey.get(paneKey)),
     workflows: state.claudeWorkflowsByPaneKey.get(paneKey),
-    backgroundCommands: state.claudeBackgroundCommandsByPaneKey.get(paneKey)
+    backgroundCommands: state.claudeBackgroundCommandsByPaneKey.get(paneKey),
+    context: state.claudeContextByPaneKey.get(paneKey)
   })
 }
 

@@ -605,3 +605,64 @@ describe('buildChairBlockModel workflow groups', () => {
     expect(old.full).toBe('cd /work/runs/ecosystem-review && bash seat-runner.sh')
   })
 })
+
+describe('buildChairBlockModel context size', () => {
+  it('has no context when the pane reports none', () => {
+    const model = build({})
+    expect(model).not.toHaveProperty('context')
+  })
+
+  it('words the absolute count compactly, with no denominator', () => {
+    expect(build({ context: { tokens: 312_345, windowSize: 1_000_000 } }).context).toEqual({
+      text: 'ctx 312k',
+      warn: false
+    })
+    expect(build({ context: { tokens: 842 } }).context?.text).toBe('ctx 842')
+    expect(build({ context: { tokens: 1_200_000 } }).context?.text).toBe('ctx 1.2M')
+    expect(
+      JSON.stringify(build({ context: { tokens: 5000, windowSize: 1_000_000 } }))
+    ).not.toContain('1000000')
+  })
+
+  it('warns at 450k and above, not below', () => {
+    expect(build({ context: { tokens: 449_999 } }).context?.warn).toBe(false)
+    expect(build({ context: { tokens: 450_000 } }).context?.warn).toBe(true)
+    expect(build({ context: { tokens: 900_000 } }).context?.warn).toBe(true)
+  })
+})
+
+describe('buildChairBlockModel run tokens', () => {
+  const run = (id: string, overrides: Partial<AgentWorkflowSnapshot> = {}) =>
+    workflow(id, { name: 'seats', ...overrides })
+
+  it('totals input and output on a running run', () => {
+    const model = build({
+      workflows: [run('r1', { usage: { input: 4_000_000, output: 200_000 } })]
+    })
+    expect(model.workflowGroups[0].runs[0].tokens).toBe('4.2M tok')
+  })
+
+  it('totals a finished run too', () => {
+    const model = build({
+      workflows: [
+        run('d1', {
+          state: 'done',
+          endedAt: NOW - MIN,
+          usage: { input: 312_000, output: 1000 }
+        })
+      ]
+    })
+    expect(model.workflowGroups[0].finished[0].tokens).toBe('313k tok')
+  })
+
+  it('shows nothing while usage is absent or zero, and never a dollar figure', () => {
+    const model = build({
+      workflows: [run('r1'), run('r2', { usage: { input: 0, output: 0 } })]
+    })
+    for (const r of model.workflowGroups[0].runs) {
+      expect(r).not.toHaveProperty('tokens')
+    }
+    const priced = build({ workflows: [run('r3', { usage: { input: 9_000_000, output: 1 } })] })
+    expect(JSON.stringify(priced)).not.toContain('$')
+  })
+})

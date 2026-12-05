@@ -619,6 +619,47 @@ describe('normalizeAgentStatusPayload matches the JSON round trip', () => {
   })
 })
 
+describe('context size on the status payload', () => {
+  it('keeps a well-formed context and its optional window size', () => {
+    expect(
+      normalizeAgentStatusPayload({
+        state: 'working',
+        context: { tokens: 312_345, windowSize: 1_000_000 }
+      })?.context
+    ).toEqual({ tokens: 312_345, windowSize: 1_000_000 })
+    expect(
+      normalizeAgentStatusPayload({ state: 'working', context: { tokens: 7 } })?.context
+    ).toEqual({ tokens: 7 })
+  })
+
+  it('renders fine without it, as from an older host', () => {
+    expect(normalizeAgentStatusPayload({ state: 'working' })?.context).toBeUndefined()
+  })
+
+  it('drops malformed context and bounds the numbers', () => {
+    for (const bad of [null, 'x', 5, {}, { tokens: '9' }, { tokens: -1 }, { tokens: Infinity }]) {
+      expect(normalizeAgentStatusPayload({ state: 'working', context: bad })?.context).toBe(
+        undefined
+      )
+    }
+    const clamped = normalizeAgentStatusPayload({
+      state: 'working',
+      context: { tokens: 1.9, windowSize: -4 }
+    })?.context
+    expect(clamped).toEqual({ tokens: 1 })
+    expect(
+      normalizeAgentStatusPayload({ state: 'working', context: { tokens: 1e15 } })?.context?.tokens
+    ).toBeLessThanOrEqual(1e9)
+  })
+
+  it('survives the JSON entry point used by the relay', () => {
+    expect(
+      parseAgentStatusPayload(JSON.stringify({ state: 'working', context: { tokens: 42 } }))
+        ?.context
+    ).toEqual({ tokens: 42 })
+  })
+})
+
 describe('workflows and background commands on the status payload', () => {
   const workflow = {
     id: 'toolu_w',

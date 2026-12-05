@@ -7998,7 +7998,7 @@ describe('Last-status persistence', () => {
     }
   })
 
-  it('strips persisted workflows and background commands on hydration', async () => {
+  it('strips persisted workflows, background commands and context size on hydration', async () => {
     mkdirSync(join(userDataPath, 'agent-hooks'), { recursive: true })
     const receivedAt = recentTs()
     writeFileSync(
@@ -8019,7 +8019,8 @@ describe('Last-status persistence', () => {
               workflows: [
                 { id: 'toolu_w', name: 'ship', phases: [], state: 'running', startedAt: 1 }
               ],
-              backgroundCommands: [{ id: 'b1', kind: 'shell', label: 'sleep 15', startedAt: 1 }]
+              backgroundCommands: [{ id: 'b1', kind: 'shell', label: 'sleep 15', startedAt: 1 }],
+              context: { tokens: 312000 }
             }
           }
         }
@@ -8034,6 +8035,7 @@ describe('Last-status persistence', () => {
       expect(entry).toMatchObject({ state: 'working', prompt: 'ship it' })
       expect(entry).not.toHaveProperty('workflows')
       expect(entry).not.toHaveProperty('backgroundCommands')
+      expect(entry).not.toHaveProperty('context')
     } finally {
       server.stop()
     }

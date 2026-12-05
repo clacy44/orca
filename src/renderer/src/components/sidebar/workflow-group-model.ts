@@ -4,6 +4,7 @@ import type {
   AgentWorkflowSnapshot
 } from '../../../../shared/agent-status-workflows'
 import type { AgentSubagentSnapshot } from '../../../../shared/agent-status-types'
+import { formatCompactTokenCount } from '@/lib/format-token-count'
 import { clean, formatShortAge, subagentIdOf, toHelper } from './chair-block-helpers'
 import { getAgentDotState } from './worktree-card-agent-summary'
 import { buildWorkflowRail, type WorkflowRail } from './workflow-rail-model'
@@ -14,6 +15,8 @@ export type ChairWorkflowRunModel = {
   id: string
   label: string
   age: string
+  /** "4.2M tok" for the whole run; absent until its transcripts are read. */
+  tokens?: string
   rail: WorkflowRail
   /** A live roster child of this run waits on the user. */
   needsYou: boolean
@@ -23,6 +26,7 @@ export type ChairFinishedRunModel = {
   id: string
   label: string
   age: string
+  tokens?: string
   failed: boolean
 }
 
@@ -92,6 +96,11 @@ function runAgents(
   })
 }
 
+function runTokens(workflow: AgentWorkflowSnapshot): Pick<ChairWorkflowRunModel, 'tokens'> {
+  const total = (workflow.usage?.input ?? 0) + (workflow.usage?.output ?? 0)
+  return total > 0 ? { tokens: `${formatCompactTokenCount(total)} tok` } : {}
+}
+
 function countText(running: number, done: number, failed: number): string {
   const parts: string[] = []
   if (running > 0) {
@@ -140,6 +149,7 @@ export function buildWorkflowGroups(args: {
         id: workflow.id,
         label: runLabel(workflow, agents, now),
         age: formatShortAge(workflow.startedAt, now),
+        ...runTokens(workflow),
         rail: buildWorkflowRail(workflow, agents),
         needsYou: linked.some((row) => {
           const dot = getAgentDotState(row)
@@ -156,6 +166,7 @@ export function buildWorkflowGroups(args: {
           now
         ),
         age: formatShortAge(workflow.endedAt ?? workflow.startedAt, now),
+        ...runTokens(workflow),
         failed: workflow.state === 'failed'
       })
     )

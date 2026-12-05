@@ -10,6 +10,7 @@ import {
   countRunningRuns,
   type ChairWorkflowGroupModel
 } from './workflow-group-model'
+import { formatCompactTokenCount } from '@/lib/format-token-count'
 import { describeBackgroundCommand } from '../../../../shared/background-command-description'
 import {
   clean,
@@ -23,6 +24,9 @@ import { plural, countNeedsYou, describeSummary, needsYouLabel } from './chair-b
 export type { ChairHelperModel } from './chair-block-helpers'
 
 export type ChairNowTone = 'muted' | 'attention'
+
+/** Live context size at or above which the header turns amber. */
+export const CHAIR_CONTEXT_WARN_TOKENS = 450_000
 
 export type ChairBackgroundModel = {
   key: string
@@ -38,6 +42,8 @@ export type ChairBlockModel = {
   name: string
   age: string
   dot: AgentDotState
+  /** "ctx 312k"; absent when the pane reports no context (SSH, WSL, user-owned statusline). */
+  context?: { text: string; warn: boolean }
   now: { text: string; tone: ChairNowTone }
   summary: string
   /** Leading "N needs you" part of `summary`, or '' when nothing waits on the user. */
@@ -177,6 +183,14 @@ export function buildChairBlockModel(args: {
     name: primary || agentStateLabel(getAgentDotState(chair)),
     age: formatShortAge(doneAt ?? startedAt, now),
     dot: getAgentDotState(chair),
+    ...(chair.entry.context
+      ? {
+          context: {
+            text: `ctx ${formatCompactTokenCount(chair.entry.context.tokens)}`,
+            warn: chair.entry.context.tokens >= CHAIR_CONTEXT_WARN_TOKENS
+          }
+        }
+      : {}),
     // Why: without a conversation name the prompt already is the title, so repeating it adds nothing.
     now: describeNow(chair, conversationName ? getAgentRowPrimaryText(chair.entry) : '', {
       helpers: subagentCount,

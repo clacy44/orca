@@ -1,3 +1,4 @@
+import type { AgentContextSnapshot } from './agent-status-context'
 import { parsePaneKey } from './stable-pane-id'
 
 // Why: Claude Code (>=2.1.80) pipes `rate_limits` to the statusLine command on every
@@ -41,6 +42,8 @@ export type ClaudeStatusLineRateLimits = {
    * low|medium|high|xhigh|max allow-list check is the CALLER's job (server.ts's
    * onClaudeSessionPrefs sink), not this parse. */
   effort?: { level: string }
+  /** Present only when the payload's `context_window` carries a finite `total_input_tokens`. */
+  context?: AgentContextSnapshot
 }
 
 /** Bounds an untrusted loopback field before it is parsed; a real paneKey is far shorter. */
@@ -75,6 +78,20 @@ function parseEffort(value: unknown): { level: string } | undefined {
   return { level }
 }
 
+function parseContext(value: unknown): AgentContextSnapshot | undefined {
+  if (typeof value !== 'object' || value === null) {
+    return undefined
+  }
+  const raw = value as { total_input_tokens?: unknown; context_window_size?: unknown }
+  const tokens = finiteNumber(raw.total_input_tokens)
+  // Why: Claude itself treats 0 as "no reading" before the first call.
+  if (tokens === undefined || tokens <= 0) {
+    return undefined
+  }
+  const windowSize = finiteNumber(raw.context_window_size)
+  return { tokens, ...(windowSize !== undefined && windowSize > 0 ? { windowSize } : {}) }
+}
+
 function parseWindow(value: unknown): ClaudeStatusLineWindow | null {
   if (typeof value !== 'object' || value === null) {
     return null
@@ -102,8 +119,8 @@ function parseWindow(value: unknown): ClaudeStatusLineWindow | null {
 
 /**
  * Parses the form-encoded body posted by the managed Claude statusline script.
- * Returns null when the payload carries no usable rate-limit windows AND no model/effort
- * (S10-21d R118) — any one of the four being present is enough to return a result.
+ * Returns null when the payload carries no usable rate-limit windows AND no model/effort/context
+ * (S10-21d R118) — any one of the five being present is enough to return a result.
  */
 export function parseClaudeStatusLineBody(body: unknown): ClaudeStatusLineRateLimits | null {
   if (typeof body !== 'object' || body === null) {
@@ -136,7 +153,8 @@ export function parseClaudeStatusLineBody(body: unknown): ClaudeStatusLineRateLi
       : null
   const model = parseModel((payload as { model?: unknown }).model)
   const effort = parseEffort((payload as { effort?: unknown }).effort)
-  if (!fiveHour && !sevenDay && !model && !effort) {
+  const context = parseContext((payload as { context_window?: unknown }).context_window)
+  if (!fiveHour && !sevenDay && !model && !effort && !context) {
     return null
   }
   const configDir = typeof fields.configDir === 'string' ? fields.configDir.trim() : ''
@@ -146,7 +164,8 @@ export function parseClaudeStatusLineBody(body: unknown): ClaudeStatusLineRateLi
     fiveHour,
     sevenDay,
     ...(model ? { model } : {}),
-    ...(effort ? { effort } : {})
+    ...(effort ? { effort } : {}),
+    ...(context ? { context } : {})
   }
 }
 

@@ -127,6 +127,17 @@ export const ChairBlock = React.memo(function ChairBlock({
         >
           {model.name}
         </button>
+        {model.context && (
+          <span
+            className={cn(
+              'shrink-0 text-[10px] tabular-nums',
+              model.context.warn ? 'text-amber-600 dark:text-amber-300' : 'text-muted-foreground'
+            )}
+            data-chair-context={model.context.warn ? 'warn' : 'ok'}
+          >
+            {model.context.text}
+          </span>
+        )}
         {cacheTimer && <CacheTimer startedAt={cacheTimer.startedAt} ttlMs={cacheTimer.ttlMs} />}
         {model.canDismiss ? (
           <span className="relative grid shrink-0 grid-cols-1 grid-rows-1 items-center justify-items-end">

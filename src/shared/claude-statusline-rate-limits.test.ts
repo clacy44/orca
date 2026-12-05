@@ -135,6 +135,46 @@ describe('parseClaudeStatusLineBody', () => {
     })
   })
 
+  describe('context_window capture', () => {
+    it('keeps total_input_tokens and the window size beside model', () => {
+      const parsed = parseClaudeStatusLineBody(
+        formBody({
+          model: { id: 'claude-opus-4-8' },
+          context_window: { total_input_tokens: 312_345, context_window_size: 1_000_000 }
+        })
+      )
+      expect(parsed?.context).toEqual({ tokens: 312_345, windowSize: 1_000_000 })
+    })
+
+    it('omits the window size when absent or not positive', () => {
+      const body = (context_window: unknown): unknown =>
+        formBody({ model: { id: 'm' }, context_window })
+      expect(parseClaudeStatusLineBody(body({ total_input_tokens: 10 }))?.context).toEqual({
+        tokens: 10
+      })
+      expect(
+        parseClaudeStatusLineBody(body({ total_input_tokens: 10, context_window_size: 0 }))?.context
+      ).toEqual({ tokens: 10 })
+    })
+
+    it('drops a missing, non-numeric, zero, or negative token count', () => {
+      const body = (context_window: unknown): unknown =>
+        formBody({ model: { id: 'm' }, context_window })
+      for (const bad of [{}, { total_input_tokens: '5' }, { total_input_tokens: -1 }, { total_input_tokens: 0 }, null, 7]) {
+        expect(parseClaudeStatusLineBody(body(bad))?.context).toBeUndefined()
+      }
+      expect('context' in (parseClaudeStatusLineBody(body({})) ?? {})).toBe(false)
+    })
+
+    it('surfaces context alone, with no rate limits, model or effort', () => {
+      const parsed = parseClaudeStatusLineBody(
+        formBody({ context_window: { total_input_tokens: 12 } })
+      )
+      expect(parsed?.context).toEqual({ tokens: 12 })
+      expect(parsed?.fiveHour).toBeNull()
+    })
+  })
+
   describe("the posted paneKey — S9 §2k's attribution key", () => {
     const windows = { rate_limits: { five_hour: { used_percentage: 4 } } }
 

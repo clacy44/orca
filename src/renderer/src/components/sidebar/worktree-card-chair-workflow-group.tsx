@@ -54,6 +54,7 @@ function FinishedRunRow({ run }: { run: ChairFinishedRunModel }): React.JSX.Elem
       <span className="truncate">{run.label}</span>
       <span className="flex items-center gap-1.5 text-[10px] tabular-nums text-muted-foreground">
         {run.failed && <span className="text-destructive">Failed</span>}
+        {run.tokens && <span data-run-tokens>{run.tokens}</span>}
         {run.age}
       </span>
     </div>
@@ -131,7 +132,10 @@ export function ChairWorkflowGroup({
                   {run.label}
                 </span>
               </span>
-              <span className="text-[10px] tabular-nums text-muted-foreground">{run.age}</span>
+              <span className="flex items-center gap-1.5 text-[10px] tabular-nums text-muted-foreground">
+                {run.tokens && <span data-run-tokens>{run.tokens}</span>}
+                {run.age}
+              </span>
               {(run.rail.ticks.length > 0 || run.rail.phaseText) && (
                 <span className="flex min-w-0 items-center gap-2" data-workflow-rail>
                   {run.rail.ticks.length > 0 && (

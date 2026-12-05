@@ -4,6 +4,13 @@
 // bounded and single-line: the wire is untrusted (relay, SSH, restored cache).
 
 import { AGENT_MODEL_MAX_LENGTH, normalizeOptionalField } from './agent-status-field-normalization'
+import {
+  agentWorkflowUsageEqual,
+  normalizeWorkflowUsage,
+  type AgentWorkflowUsage
+} from './agent-status-workflow-usage'
+
+export type { AgentWorkflowUsage } from './agent-status-workflow-usage'
 
 export type AgentWorkflowState = 'running' | 'done' | 'failed'
 
@@ -34,6 +41,8 @@ export type AgentWorkflowSnapshot = {
   taskDescription?: string
   /** Agents of this run, in directory order. Absent until the run directory is read. */
   agents?: AgentWorkflowAgentSnapshot[]
+  /** Run-wide token total, counting agents beyond the display cap. Absent until read, or on older hosts. */
+  usage?: AgentWorkflowUsage
 }
 
 export type AgentBackgroundCommandSnapshot = {
@@ -165,6 +174,7 @@ function normalizeWorkflowSnapshot(value: unknown): AgentWorkflowSnapshot | null
     AGENT_WORKFLOW_TASK_DESCRIPTION_MAX_LENGTH
   )
   const agents = normalizeAgents(obj.agents)
+  const usage = normalizeWorkflowUsage(obj.usage)
   return {
     id,
     name,
@@ -174,7 +184,8 @@ function normalizeWorkflowSnapshot(value: unknown): AgentWorkflowSnapshot | null
     startedAt: readTimestamp(obj.startedAt) ?? 0,
     ...(endedAt !== undefined ? { endedAt } : {}),
     ...(taskDescription !== undefined ? { taskDescription } : {}),
-    ...(agents !== undefined ? { agents } : {})
+    ...(agents !== undefined ? { agents } : {}),
+    ...(usage !== undefined ? { usage } : {})
   }
 }
 
@@ -271,6 +282,7 @@ function workflowEqual(x: AgentWorkflowSnapshot, y: AgentWorkflowSnapshot): bool
     x.startedAt !== y.startedAt ||
     x.endedAt !== y.endedAt ||
     x.taskDescription !== y.taskDescription ||
+    !agentWorkflowUsageEqual(x.usage, y.usage) ||
     x.phases.length !== y.phases.length
   ) {
     return false

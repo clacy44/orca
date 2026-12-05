@@ -1143,7 +1143,8 @@ export class AgentHookServer {
         ...(restored.state === 'done' && restored.interrupted ? { interrupted: true } : {}),
         ...(payload.subagents ? { subagents: payload.subagents } : {}),
         ...(payload.workflows ? { workflows: payload.workflows } : {}),
-        ...(payload.backgroundCommands ? { backgroundCommands: payload.backgroundCommands } : {})
+        ...(payload.backgroundCommands ? { backgroundCommands: payload.backgroundCommands } : {}),
+        ...(payload.context ? { context: payload.context } : {})
       }
     })
     console.debug('[agent-hooks] inferred resolved question status', {
@@ -1998,6 +1999,18 @@ export class AgentHookServer {
     return { ...record, paneKey: stablePaneKey, tabId: parsePaneKey(stablePaneKey)?.tabId }
   }
 
+  // Why: the statusline POST is not a hook event; keep its context size for the next status emission instead of publishing one.
+  private recordClaudeStatusLineContext(event: ClaudeStatusLineRateLimits): void {
+    if (!event.context || !event.paneKey) {
+      return
+    }
+    const paneKey = this.legacyPaneKeyAliases.get(event.paneKey)?.stablePaneKey ?? event.paneKey
+    // Why: only panes with a live status row, so a late post cannot resurrect a cleared pane's cache.
+    if (this.state.lastStatusByPaneKey.has(paneKey)) {
+      this.state.claudeContextByPaneKey.set(paneKey, event.context)
+    }
+  }
+
   private normalizeLocalHookPayload(source: AgentHookSource, body: unknown): NormalizedLocalHook {
     if (source !== 'claude' || typeof body !== 'object' || body === null) {
       return { event: normalizeHookPayload(this.state, source, body, this.env) }
@@ -2446,6 +2459,7 @@ export class AgentHookServer {
           const statusLineEvent = parseClaudeStatusLineBody(body)
           if (statusLineEvent) {
             this.onClaudeStatusLine?.(statusLineEvent)
+            this.recordClaudeStatusLineContext(statusLineEvent)
             // [S10-21d R118, design (b), DEC-9 upstream gate] Fail closed: only a recognized
             // observed effort level, only for a pane we can identify, ever reaches
             // updateLaunchPrefsForPane — never the raw payload (never logged either).
@@ -2999,10 +3013,16 @@ export class AgentHookServer {
         }
         if (
           entry.payload.workflows !== undefined ||
-          entry.payload.backgroundCommands !== undefined
+          entry.payload.backgroundCommands !== undefined ||
+          entry.payload.context !== undefined
         ) {
-          // Why: workflow and background-command liveness can't be proven after a restart; a live hook re-earns them.
-          const { workflows: _workflows, backgroundCommands: _commands, ...rest } = entry.payload
+          // Why: workflow, background-command and context-size liveness can't be proven after a restart; a live hook re-earns them.
+          const {
+            workflows: _workflows,
+            backgroundCommands: _commands,
+            context: _context,
+            ...rest
+          } = entry.payload
           entry.payload = rest
         }
         if (entry.payload.state !== 'done') {

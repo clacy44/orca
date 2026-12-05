@@ -61,3 +61,63 @@ describe('agent status workflows and background commands', () => {
     expect(second?.backgroundCommands).toBeUndefined()
   })
 })
+
+describe('agent status context size', () => {
+  const claude = { state: 'working' as const, prompt: 'go', agentType: 'claude' as const }
+
+  it('stores it and reuses the previous object while unchanged', () => {
+    const store = createTestStore()
+    store.getState().setAgentStatus(PANE, { ...claude, context: { tokens: 312_000 } })
+    const first = store.getState().agentStatusByPaneKey[PANE]
+    expect(first?.context).toEqual({ tokens: 312_000 })
+
+    store.getState().setAgentStatus(PANE, { ...claude, context: { tokens: 312_000 } })
+    expect(store.getState().agentStatusByPaneKey[PANE]?.context).toBe(first?.context)
+
+    store.getState().setAgentStatus(PANE, { ...claude, context: { tokens: 400_000 } })
+    expect(store.getState().agentStatusByPaneKey[PANE]?.context).toEqual({ tokens: 400_000 })
+  })
+
+  it('keeps the last value across a payload that omits it, so the header does not flicker', () => {
+    const store = createTestStore()
+    store.getState().setAgentStatus(PANE, { ...claude, context: { tokens: 312_000 } })
+    store.getState().setAgentStatus(PANE, claude)
+    expect(store.getState().agentStatusByPaneKey[PANE]?.context).toEqual({ tokens: 312_000 })
+  })
+
+  it('drops the old value at a session boundary', () => {
+    const store = createTestStore()
+    store.getState().setAgentStatus(PANE, { ...claude, context: { tokens: 460_000 } })
+    store
+      .getState()
+      .setAgentStatus(PANE, { state: 'done', prompt: '', agentType: 'claude', sessionBoundary: true })
+    expect(store.getState().agentStatusByPaneKey[PANE]).not.toHaveProperty('context')
+  })
+
+  it('drops the old value when the provider session changes', () => {
+    const store = createTestStore()
+    const session = (id: string) => ({
+      providerSession: { key: 'session_id' as const, id }
+    })
+    store
+      .getState()
+      .setAgentStatus(
+        PANE,
+        { ...claude, context: { tokens: 460_000 } },
+        undefined,
+        undefined,
+        undefined,
+        session('session-a')
+      )
+    store
+      .getState()
+      .setAgentStatus(PANE, claude, undefined, undefined, undefined, session('session-b'))
+    expect(store.getState().agentStatusByPaneKey[PANE]).not.toHaveProperty('context')
+  })
+
+  it('stays absent when never reported', () => {
+    const store = createTestStore()
+    store.getState().setAgentStatus(PANE, claude)
+    expect(store.getState().agentStatusByPaneKey[PANE]).not.toHaveProperty('context')
+  })
+})

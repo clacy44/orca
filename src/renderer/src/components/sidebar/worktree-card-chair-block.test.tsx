@@ -566,4 +566,53 @@ describe('ChairBlock', () => {
       'attention'
     )
   })
+
+  it('shows the live context size beside the name, muted below 450k and amber above', () => {
+    const { unmount } = render(<Harness chair={makeChair({ context: { tokens: 312_345 } })} />)
+    const muted = document.querySelector('[data-chair-context]') as HTMLElement
+    expect(muted).toHaveTextContent('ctx 312k')
+    expect(muted).toHaveAttribute('data-chair-context', 'ok')
+    expect(muted).toHaveClass('text-muted-foreground')
+    unmount()
+
+    render(<Harness chair={makeChair({ context: { tokens: 460_000, windowSize: 1_000_000 } })} />)
+    const warn = document.querySelector('[data-chair-context]') as HTMLElement
+    expect(warn).toHaveTextContent('ctx 460k')
+    expect(warn).toHaveAttribute('data-chair-context', 'warn')
+    expect(warn).not.toHaveClass('text-muted-foreground')
+    expect(warn.className).toContain('text-amber')
+    expect(document.body.textContent).not.toContain('1M')
+  })
+
+  it('hides the context size when the pane reports none', () => {
+    render(<Harness chair={makeChair()} />)
+    expect(document.querySelector('[data-chair-context]')).toBeNull()
+    expect(document.body.textContent).not.toContain('ctx')
+  })
+
+  it('shows a run total beside the age of a live run and of a finished run', async () => {
+    const user = userEvent.setup()
+    const base = makeChair()
+    const workflows = (base.entry.workflows ?? []).map((w) => ({
+      ...w,
+      usage:
+        w.state === 'running' ? { input: 4_000_000, output: 200_000 } : { input: 900, output: 50 }
+    }))
+    render(<Harness chair={makeChair({ workflows })} initialOpen={[`chair:${CHAIR_KEY}`]} />)
+    await user.click(screen.getByRole('button', { name: /engine-owner-lines-designs/ }))
+    const run = document.querySelector('[data-workflow-run="wf-1"]') as HTMLElement
+    expect(within(run).getByText('4.2M tok')).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: '1 finished in the last 15 minutes' }))
+    const done = document.querySelector('[data-finished-run]') as HTMLElement
+    expect(within(done).getByText('950 tok')).toBeInTheDocument()
+  })
+
+  it('draws no token text on runs without usage', async () => {
+    const user = userEvent.setup()
+    render(<Harness chair={makeChair()} initialOpen={[`chair:${CHAIR_KEY}`]} />)
+    await user.click(screen.getByRole('button', { name: /engine-owner-lines-designs/ }))
+    expect(document.querySelector('[data-run-tokens]')).toBeNull()
+    expect(document.body.textContent).not.toContain(' tok')
+  })
 })

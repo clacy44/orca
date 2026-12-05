@@ -242,3 +242,47 @@ describe('workflow agents and task descriptions', () => {
     expect(agentBackgroundCommandsEqual([cmd], [{ ...cmd, description: 'x' }])).toBe(false)
   })
 })
+
+describe('workflow run usage', () => {
+  it('keeps a well-formed usage total', () => {
+    const [kept] = normalizeWorkflowsField([
+      workflow({ usage: { input: 4_000_000, output: 200_000 } })
+    ])!
+    expect(kept.usage).toEqual({ input: 4_000_000, output: 200_000 })
+  })
+
+  it('renders fine without usage, as from an older host', () => {
+    const [kept] = normalizeWorkflowsField([workflow()])!
+    expect(kept).not.toHaveProperty('usage')
+  })
+
+  it('drops malformed usage but keeps the workflow', () => {
+    for (const bad of [
+      null,
+      'x',
+      {},
+      { input: 1 },
+      { input: 'a', output: 2 },
+      { input: -1, output: 2 }
+    ]) {
+      const [kept] = normalizeWorkflowsField([{ ...workflow(), usage: bad }])!
+      expect(kept.id).toBe('toolu_1')
+      expect(kept).not.toHaveProperty('usage')
+    }
+  })
+
+  it('floors and bounds the counts', () => {
+    const [kept] = normalizeWorkflowsField([
+      { ...workflow(), usage: { input: 10.9, output: 1e30 } }
+    ])!
+    expect(kept.usage).toEqual({ input: 10, output: 1e12 })
+  })
+
+  it('compares usage in workflow equality', () => {
+    const a = workflow({ usage: { input: 1, output: 2 } })
+    expect(agentWorkflowsEqual([a], [workflow({ usage: { input: 1, output: 2 } })])).toBe(true)
+    expect(agentWorkflowsEqual([a], [workflow({ usage: { input: 1, output: 3 } })])).toBe(false)
+    expect(agentWorkflowsEqual([a], [workflow({ usage: { input: 9, output: 2 } })])).toBe(false)
+    expect(agentWorkflowsEqual([a], [workflow()])).toBe(false)
+  })
+})

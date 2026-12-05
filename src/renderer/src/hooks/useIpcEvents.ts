@@ -3284,7 +3284,8 @@ export function useIpcEvents(): void {
         // Why: same trap as interactivePrompt — this rebuild is a field whitelist, so subagent child rows vanish if omitted.
         subagents: data.subagents,
         workflows: data.workflows,
-        backgroundCommands: data.backgroundCommands
+        backgroundCommands: data.backgroundCommands,
+        context: data.context
       })
       if (!payload) {
         return 'dropped'

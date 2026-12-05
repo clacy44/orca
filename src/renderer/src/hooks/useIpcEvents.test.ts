@@ -6426,6 +6426,7 @@ describe('useIpcEvents agent status snapshot integration', () => {
       { id: 'toolu_w', name: 'ship', phases: [{ title: 'Plan' }], state: 'running', startedAt: 1 }
     ]
     const backgroundCommands = [{ id: 'b1', kind: 'shell', label: 'sleep 15', startedAt: 2 }]
+    const context = { tokens: 312_000 }
     onSetListenerRef.current({
       paneKey: FUTURE_PANE_KEY,
       state: 'working',
@@ -6433,6 +6434,7 @@ describe('useIpcEvents agent status snapshot integration', () => {
       agentType: 'claude',
       workflows,
       backgroundCommands,
+      context,
       receivedAt: 1_700_000_000_100,
       stateStartedAt: 1_699_999_999_100
     } as AgentStatusSetData)
@@ -6440,7 +6442,7 @@ describe('useIpcEvents agent status snapshot integration', () => {
 
     expect(setAgentStatus).toHaveBeenCalledWith(
       FUTURE_PANE_KEY,
-      expect.objectContaining({ workflows, backgroundCommands }),
+      expect.objectContaining({ workflows, backgroundCommands, context }),
       expect.anything(),
       expect.anything(),
       expect.anything(),

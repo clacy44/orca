@@ -12,6 +12,7 @@ import {
 } from './agent-status-workflows'
 import type { ClaudeSubagentRoster, TrackedClaudeSubagent } from './claude-subagent-roster'
 import { claudeWorkflowRunDir, readClaudeSidecarMeta } from './claude-subagent-spawn-details'
+import { refreshClaudeWorkflowUsage } from './claude-workflow-run-usage'
 import type { TrackedClaudeWorkflow } from './claude-workflow-tracker'
 
 export const CLAUDE_WORKFLOW_AGENT_SCAN_INTERVAL_MS = 5000
@@ -175,12 +176,14 @@ export function refreshClaudeWorkflowAgents(
   roster: ClaudeSubagentRoster | undefined,
   now: number
 ): void {
-  const finished = workflow.state !== 'running'
-  if (finished ? workflow.agentsFinalScanned === true : isThrottled(workflow, now)) {
-    return
-  }
   const runDir = claudeWorkflowRunDir(transcriptPath, workflow.runId)
   if (runDir === null) {
+    return
+  }
+  // Why: usage reads are async and self-throttled; the hook path only starts them.
+  refreshClaudeWorkflowUsage(workflow, runDir, now, CLAUDE_WORKFLOW_AGENT_SCAN_INTERVAL_MS)
+  const finished = workflow.state !== 'running'
+  if (finished ? workflow.agentsFinalScanned === true : isThrottled(workflow, now)) {
     return
   }
   workflow.agentsScannedAt = now

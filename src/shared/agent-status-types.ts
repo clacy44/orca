@@ -12,6 +12,7 @@ import {
   normalizeOptionalMultilineField,
   normalizePromptField
 } from './agent-status-field-normalization'
+import { normalizeContextField, type AgentContextSnapshot } from './agent-status-context'
 import { normalizeSubagentsField } from './agent-status-subagents'
 import {
   normalizeBackgroundCommandsField,
@@ -28,6 +29,7 @@ export {
   AGENT_TYPE_MAX_LENGTH
 } from './agent-status-field-normalization'
 export { AGENT_STATUS_MAX_SUBAGENTS, agentSubagentsEqual } from './agent-status-subagents'
+export { agentContextEqual, type AgentContextSnapshot } from './agent-status-context'
 export type {
   AgentBackgroundCommandSnapshot,
   AgentWorkflowAgentSnapshot,
@@ -170,6 +172,8 @@ export type AgentStatusEntry = {
   workflows?: AgentWorkflowSnapshot[]
   /** The pane's non-agent background commands (hook-derived). Absent when none. */
   backgroundCommands?: AgentBackgroundCommandSnapshot[]
+  /** Live context size of the pane's Claude session, from its statusline. Absent when unreported. */
+  context?: AgentContextSnapshot
   /** Provider-owned conversation/session id captured from hook payloads.
    *  Used only for exact CLI resume; Orca terminal ids are not agent-session ids. */
   providerSession?: AgentProviderSessionMetadata
@@ -219,6 +223,8 @@ export type AgentStatusPayload = {
   workflows?: AgentWorkflowSnapshot[]
   /** Non-agent background commands of the reporting session. See AgentStatusEntry. */
   backgroundCommands?: AgentBackgroundCommandSnapshot[]
+  /** Live context size of the reporting session. See AgentStatusEntry. */
+  context?: AgentContextSnapshot
 }
 
 /**
@@ -364,7 +370,8 @@ function normalizeAgentStatusObject(parsed: unknown): ParsedAgentStatusPayload |
     sessionBoundary: obj.sessionBoundary === true && state === 'done' ? true : undefined,
     subagents: normalizeSubagentsField(obj.subagents),
     workflows: normalizeWorkflowsField(obj.workflows),
-    backgroundCommands: normalizeBackgroundCommandsField(obj.backgroundCommands)
+    backgroundCommands: normalizeBackgroundCommandsField(obj.backgroundCommands),
+    context: normalizeContextField(obj.context)
   }
 }
 
