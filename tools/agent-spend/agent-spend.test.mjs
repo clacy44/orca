@@ -1,26 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { analyze, renderBrief } from './agent-spend.mjs';
+import { NOW, SECRET, SID, tmp, ts, call, U, write, run, main } from './spend-test-fixtures.mjs';
+// v2 cases register their tests on import; they live beside this file to keep each file short.
+import './spend-v2-parsing-cases.mjs';
+import './spend-v2-analysis-cases.mjs';
+import './spend-v2-roots-and-brief-cases.mjs';
+// v3 cases likewise.
+import './spend-v3-census-cases.mjs';
+import './spend-v3-writes-cases.mjs';
+import './spend-v3-synthetic-cases.mjs';
+import './spend-v3-peaks-cases.mjs';
+import './spend-v3-agent-cases.mjs';
+import './spend-v3-brief-cases.mjs';
+// Gate-1 repair cases.
+import './spend-repair-cases.mjs';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'agent-spend.mjs');
-const NOW = Date.parse('2026-06-10T12:00:00Z');
-const SECRET = 'UNIQUE_SECRET_MARKER_9f3a';
-const SID = '11111111-1111-1111-1111-111111111111';
-
-function tmp() { return fs.mkdtempSync(path.join(os.tmpdir(), 'agent-spend-')); }
-function ts(min, base = '2026-06-10T10:00:00Z') { return new Date(Date.parse(base) + min * 60000).toISOString(); }
-function call(id, model, usage, t, extra = {}) {
-  return JSON.stringify({ type: 'assistant', timestamp: t, message: { id, model, role: 'assistant', content: [{ type: 'text', text: SECRET }], usage }, ...extra });
-}
-const U = (input, output, cr = 0, cw = 0, cc) => ({ input_tokens: input, output_tokens: output, cache_read_input_tokens: cr, cache_creation_input_tokens: cw, ...(cc ? { cache_creation: cc } : {}) });
-function write(file, lines) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, lines.join('\n') + '\n'); }
-const run = (root, o = {}) => analyze({ roots: [root], now: NOW, ...o });
-const main = (root, sid = SID, proj = 'projA') => path.join(root, proj, sid + '.jsonl');
 
 test('dedupe within a file keeps last line, and across files', async () => {
   const root = tmp();
